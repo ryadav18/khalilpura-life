@@ -1161,123 +1161,283 @@ function buildDogMesh(d: DogNPC): { group: THREE.Group; tail: THREE.Mesh; legMes
   return { group: g, tail, legMeshes };
 }
 
+function createPlateTexture(text: string, bg = '#facc15', fg = '#111827'): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.strokeStyle = '#1f2937';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, 248, 56);
+  ctx.fillStyle = fg;
+  ctx.font = 'bold 30px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(text, 128, 43);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 export function buildVehicleMesh(v: VehicleDef): THREE.Group {
   const g = new THREE.Group();
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x181818, roughness: 0.85 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d7de, roughness: 0.25, metalness: 0.9 });
-  const bodyMat = new THREE.MeshStandardMaterial({ color: v.color, roughness: 0.42, metalness: 0.28 });
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x161618, roughness: 0.92, metalness: 0.05 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.88 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.16, metalness: 0.95 });
+  const bodyMat = new THREE.MeshStandardMaterial({ color: v.color, roughness: 0.26, metalness: 0.45 });
+  const blackGlossMat = new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.35, metalness: 0.55 });
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0x26201c, roughness: 0.78 });
+  const headMat = new THREE.MeshStandardMaterial({ color: 0xfff7cc, emissive: 0xffe48a, emissiveIntensity: 0.9, roughness: 0.15 });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x991b1b, emissiveIntensity: 0.6, roughness: 0.2 });
+
+  const makeWheel = (radius: number, width: number, hubColor = 0xcbd5e1, spoked = false): THREE.Group => {
+    const wg = new THREE.Group();
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(radius - width * 0.35, width * 0.36, 10, 22), tireMat);
+    tire.rotation.y = Math.PI / 2;
+    tire.castShadow = true;
+    wg.add(tire);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.52, radius * 0.52, width * 0.65, 12), new THREE.MeshStandardMaterial({ color: hubColor, metalness: 0.8, roughness: 0.25 }));
+    hub.rotation.z = Math.PI / 2;
+    wg.add(hub);
+    const spokes = spoked ? 6 : 5;
+    for (let i = 0; i < spokes; i++) {
+      const sp = new THREE.Mesh(new THREE.BoxGeometry(width * 0.22, radius * 1.35, 0.03), rimMat);
+      sp.rotation.x = (i / spokes) * Math.PI;
+      wg.add(sp);
+    }
+    return wg;
+  };
 
   const addHeadlightCone = (y: number, z: number) => {
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), headMat);
-    lamp.position.set(0, y, z);
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.12, 12), chromeMat);
+    bezel.rotation.x = Math.PI / 2;
+    bezel.position.set(0, y, z - 0.03);
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), headMat);
+    lens.position.set(0, y, z + 0.02);
     const beam = new THREE.Mesh(
-      new THREE.ConeGeometry(1.7, 9.0, 12, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffeeb3, transparent: true, opacity: 0.11, side: THREE.DoubleSide, depthWrite: false }),
+      new THREE.ConeGeometry(1.85, 10.0, 14, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffeeb3, transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false }),
     );
     beam.rotation.x = -Math.PI / 2;
-    beam.position.set(0, y - 0.15, z + 4.5);
+    beam.position.set(0, y - 0.18, z + 5.0);
     beam.name = 'headlight_beam';
-    g.add(lamp, beam);
+    g.add(bezel, lens, beam);
+  };
+
+  const addPlate = (text: string, x: number, y: number, z: number, rotY = Math.PI, bg = '#facc15') => {
+    const plate = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.46, 0.12),
+      new THREE.MeshStandardMaterial({ map: createPlateTexture(text, bg), roughness: 0.4 }),
+    );
+    plate.position.set(x, y, z);
+    plate.rotation.y = rotY;
+    g.add(plate);
   };
 
   if (v.kind === 'cycle') {
-    const fw = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.04, 6, 16), tireMat);
-    fw.position.set(0, 0.4, 0.62);
-    fw.rotation.y = Math.PI / 2;
+    const fw = makeWheel(0.39, 0.09, 0xd4d4d8, true);
+    fw.position.set(0, 0.39, 0.62);
     fw.name = 'wheel_f';
-    const rw = fw.clone();
-    rw.position.z = -0.62;
+    const rw = makeWheel(0.39, 0.09, 0xd4d4d8, true);
+    rw.position.set(0, 0.39, -0.62);
     rw.name = 'wheel_r';
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 1.12), bodyMat);
-    bar.position.set(0, 0.88, 0);
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.3), tireMat);
-    seat.position.set(0, 1.08, -0.35);
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.68, 6), chromeMat);
+    // Classic diamond steel frame tubes
+    const topTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.9, 6), bodyMat);
+    topTube.rotation.x = Math.PI / 2;
+    topTube.position.set(0, 0.88, 0.04);
+    const downTube = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.88, 6), bodyMat);
+    downTube.rotation.x = -0.82;
+    downTube.position.set(0, 0.66, 0.16);
+    const seatTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.72, 6), bodyMat);
+    seatTube.rotation.x = 0.25;
+    seatTube.position.set(0, 0.72, -0.26);
+    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.02, 0.78, 6), bodyMat);
+    fork.rotation.x = -0.18;
+    fork.position.set(0, 0.74, 0.56);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.28), seatMat);
+    seat.position.set(0, 1.07, -0.34);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.68, 8), chromeMat);
+    handle.rotation.z = Math.PI / 2;
+    handle.position.set(0, 1.15, 0.48);
+    // Front basket + rear steel carrier rack
+    const basket = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.24), chromeMat);
+    basket.position.set(0, 1.02, 0.68);
+    const carrier = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.5), chromeMat);
+    carrier.position.set(0, 0.82, -0.62);
+    // Curved mudguards
+    const mgF = new THREE.Mesh(new THREE.TorusGeometry(0.41, 0.03, 5, 10, Math.PI * 0.75), blackGlossMat);
+    mgF.rotation.y = Math.PI / 2;
+    mgF.rotation.z = 0.4;
+    mgF.position.set(0, 0.39, 0.62);
+    const mgR = mgF.clone();
+    mgR.position.z = -0.62;
+    g.add(fw, rw, topTube, downTube, seatTube, fork, seat, handle, basket, carrier, mgF, mgR);
+  } else if (v.kind === 'bike') {
+    // Sleek Realistic Red-Black Splendor Commuter Motorcycle!
+    const fw = makeWheel(0.37, 0.16, 0x94a3b8);
+    fw.position.set(0, 0.37, 0.76);
+    fw.name = 'wheel_f';
+    const rw = makeWheel(0.37, 0.18, 0x94a3b8);
+    rw.position.set(0, 0.37, -0.72);
+    rw.name = 'wheel_r';
+    // Dual front chrome forks & rear shocks
+    for (const side of [-0.11, 0.11]) {
+      const fFork = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.028, 0.76, 8), chromeMat);
+      fFork.position.set(side, 0.68, 0.68);
+      fFork.rotation.x = -0.22;
+      const shock = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.46, 6), chromeMat);
+      shock.position.set(side * 1.1, 0.56, -0.66);
+      shock.rotation.x = 0.32;
+      g.add(fFork, shock);
+    }
+    // Sculpted glossy fuel tank + side cowls
+    const tank = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), bodyMat);
+    tank.scale.set(0.88, 0.72, 1.55);
+    tank.position.set(0, 0.94, 0.22);
+    tank.castShadow = true;
+    const cowl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.56), blackGlossMat);
+    cowl.position.set(0, 0.72, -0.05);
+    const engine = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.36, 0.48), chromeMat);
+    engine.position.set(0, 0.5, 0.05);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.13, 0.86), seatMat);
+    seat.position.set(0, 0.82, -0.44);
+    const rearGrab = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.02, 5, 10, Math.PI), chromeMat);
+    rearGrab.position.set(0, 0.9, -0.88);
+    rearGrab.rotation.x = Math.PI / 2;
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.26), bodyMat);
+    visor.position.set(0, 1.1, 0.58);
+    visor.rotation.x = -0.25;
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.8, 8), chromeMat);
     handle.rotation.z = Math.PI / 2;
     handle.position.set(0, 1.18, 0.48);
-    g.add(fw, rw, bar, seat, handle);
-  } else if (v.kind === 'bike') {
-    // Classic Red-Black Splendor Commuter Motorcycle
-    const fw = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 14), tireMat);
-    fw.rotation.z = Math.PI / 2;
-    fw.position.set(0, 0.36, 0.72);
-    fw.name = 'wheel_f';
-    const rw = fw.clone();
-    rw.position.z = -0.72;
-    rw.name = 'wheel_r';
-    const tank = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.72), bodyMat);
-    tank.position.set(0, 0.92, 0.18);
-    const engine = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.36, 0.56), chromeMat);
-    engine.position.set(0, 0.54, 0.02);
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.85), tireMat);
-    seat.position.set(0, 0.84, -0.45);
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.82, 8), chromeMat);
-    handle.rotation.z = Math.PI / 2;
-    handle.position.set(0, 1.18, 0.56);
-    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.95, 8), chromeMat);
-    exhaust.rotation.x = Math.PI / 2;
-    exhaust.position.set(0.22, 0.38, -0.45);
-    g.add(fw, rw, tank, engine, seat, handle, exhaust);
-    addHeadlightCone(1.06, 0.72);
+    // Dual chrome side mirrors
+    for (const mx of [-0.36, 0.36]) {
+      const mStem = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.2, 5), chromeMat);
+      mStem.position.set(mx, 1.28, 0.48);
+      mStem.rotation.z = mx < 0 ? 0.35 : -0.35;
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.02), chromeMat);
+      mirror.position.set(mx * 1.12, 1.38, 0.48);
+      g.add(mStem, mirror);
+    }
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 1.05, 10), chromeMat);
+    exhaust.rotation.x = Math.PI / 2 - 0.06;
+    exhaust.position.set(0.22, 0.38, -0.44);
+    const mudF = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.44), bodyMat);
+    mudF.position.set(0, 0.72, 0.72);
+    const tailLight = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.08), tailMat);
+    tailLight.position.set(0, 0.83, -0.94);
+    tailLight.name = 'brake_light';
+    g.add(fw, rw, tank, cowl, engine, seat, rearGrab, visor, handle, exhaust, mudF, tailLight);
+    addHeadlightCone(1.06, 0.76);
+    addPlate('BR-56 D 4426', 0, 0.65, -0.98, Math.PI, '#f8fafc');
+    addPlate('BR-56 D 4426', 0, 0.88, 0.74, 0, '#f8fafc');
   } else if (v.kind === 'auto') {
-    // Classic Green-Yellow Bihar BR-56 Auto-Rickshaw!
-    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf4c400, roughness: 0.48 });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.88, 2.7), bodyMat);
-    base.position.y = 0.72;
+    // Detailed Green-Yellow Bihar BR-56 Auto-Rickshaw (Tempo)!
+    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf4c400, roughness: 0.38, metalness: 0.15 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.78 });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.76, 2.75), bodyMat);
+    base.position.y = 0.68;
     base.castShadow = true;
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.9, 2.25), yellowMat);
-    hood.position.set(0, 1.56, -0.18);
-    hood.castShadow = true;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 2.77), yellowMat);
+    stripe.position.y = 0.86;
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.72, 0.56), bodyMat);
+    nose.position.set(0, 0.72, 1.28);
+    // Windshield frame + tinted glass
     const glass = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.36, 0.62),
-      new THREE.MeshStandardMaterial({ color: 0x99d6f2, transparent: true, opacity: 0.55, roughness: 0.1 }),
+      new THREE.PlaneGeometry(1.36, 0.68),
+      new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.62, roughness: 0.08, metalness: 0.3 }),
     );
-    glass.position.set(0, 1.46, 0.96);
-    const fw = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.16, 12), tireMat);
-    fw.rotation.z = Math.PI / 2;
-    fw.position.set(0, 0.28, 1.12);
+    glass.position.set(0, 1.48, 1.08);
+    glass.rotation.x = -0.18;
+    // Rounded arched roof canopy + vertical pillars
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.84, 2.35, 12, 1, false, 0, Math.PI), canopyMat);
+    roof.rotation.z = Math.PI / 2;
+    roof.rotation.y = Math.PI / 2;
+    roof.scale.set(1, 0.48, 1);
+    roof.position.set(0, 1.84, -0.16);
+    roof.castShadow = true;
+    for (const px of [-0.72, 0.72]) {
+      for (const pz of [0.92, -0.15, -1.25]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.92, 6), blackGlossMat);
+        post.position.set(px, 1.48, pz);
+        g.add(post);
+      }
+    }
+    // Passenger bench & spare tire on rear!
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.22, 0.58), seatMat);
+    bench.position.set(0, 0.95, -0.82);
+    const spare = makeWheel(0.28, 0.14, 0x334155);
+    spare.rotation.y = Math.PI / 2;
+    spare.position.set(0, 0.78, -1.46);
+    const fw = makeWheel(0.3, 0.16, 0xe2e8f0);
+    fw.position.set(0, 0.3, 1.18);
     fw.name = 'wheel_f';
-    const rwl = fw.clone();
-    rwl.position.set(-0.78, 0.28, -0.92);
+    const rwl = makeWheel(0.3, 0.18, 0xe2e8f0);
+    rwl.position.set(-0.78, 0.3, -0.92);
     rwl.name = 'wheel_r';
-    const rwr = rwl.clone();
-    rwr.position.x = 0.78;
-    g.add(base, hood, glass, fw, rwl, rwr);
-    addHeadlightCone(0.86, 1.4);
+    const rwr = makeWheel(0.3, 0.18, 0xe2e8f0);
+    rwr.position.set(0.78, 0.3, -0.92);
+    rwr.name = 'wheel_r';
+    const tL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.08), tailMat);
+    tL.position.set(-0.56, 0.65, -1.42);
+    tL.name = 'brake_light';
+    const tR = tL.clone();
+    tR.position.x = 0.56;
+    g.add(base, stripe, nose, glass, roof, bench, spare, fw, rwl, rwr, tL, tR);
+    addHeadlightCone(0.84, 1.58);
+    addPlate('BR-56 PA 0248', 0, 0.48, -1.42, Math.PI, '#facc15');
+    addPlate('BR-56 PA 0248', 0, 0.46, 1.58, 0, '#facc15');
   } else {
-    // Red BR-56 Kisan Tractor!
-    const bonnet = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.88, 1.95), bodyMat);
-    bonnet.position.set(0, 1.15, 0.55);
+    // Detailed Red BR-56 Kisan Tractor with grille, fenders, muffler & steering wheel!
+    const bonnet = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.86, 2.02), bodyMat);
+    bonnet.position.set(0, 1.15, 0.58);
     bonnet.castShadow = true;
-    const cabBase = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.62, 1.15), bodyMat);
-    cabBase.position.set(0, 1.18, -0.82);
-    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.3, 8), tireMat);
-    exhaust.position.set(0.45, 2.0, 0.95);
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.55), tireMat);
-    seat.position.set(0, 1.65, -0.78);
-    // Big treaded rear wheels + small front wheels
-    const rwl = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.42, 16), tireMat);
-    rwl.rotation.z = Math.PI / 2;
-    rwl.position.set(-0.98, 0.76, -0.78);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.64, 0.12), chromeMat);
+    grille.position.set(0, 1.12, 1.58);
+    const engineBlock = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.62, 1.45), blackGlossMat);
+    engineBlock.position.set(0, 0.72, 0.4);
+    const cabBase = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.56, 1.15), bodyMat);
+    cabBase.position.set(0, 1.14, -0.82);
+    // Heavy rear mudguard fenders
+    for (const fx of [-0.94, 0.94]) {
+      const fender = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 1.35), bodyMat);
+      fender.position.set(fx, 1.58, -0.78);
+      g.add(fender);
+    }
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 1.35, 8), blackGlossMat);
+    exhaust.position.set(0.46, 2.02, 1.0);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.16), chromeMat);
+    cap.position.set(0.46, 2.7, 1.0);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.2, 0.56), seatMat);
+    seat.position.set(0, 1.62, -0.76);
+    const steerCol = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.78, 8), blackGlossMat);
+    steerCol.position.set(0, 1.75, -0.18);
+    steerCol.rotation.x = 0.5;
+    const steerWheel = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.032, 6, 14), blackGlossMat);
+    steerWheel.position.set(0, 2.05, -0.36);
+    steerWheel.rotation.x = 0.95;
+    // Huge rear lug tires + front steer tires
+    const rwl = makeWheel(0.78, 0.44, 0xfacc15);
+    rwl.position.set(-0.98, 0.78, -0.78);
     rwl.name = 'wheel_r';
-    const rwr = rwl.clone();
-    rwr.position.x = 0.98;
-    const fwl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.24, 12), tireMat);
-    fwl.rotation.z = Math.PI / 2;
-    fwl.position.set(-0.74, 0.42, 1.25);
+    const rwr = makeWheel(0.78, 0.44, 0xfacc15);
+    rwr.position.set(0.98, 0.78, -0.78);
+    rwr.name = 'wheel_r';
+    const fwl = makeWheel(0.44, 0.26, 0xfacc15);
+    fwl.position.set(-0.76, 0.44, 1.28);
     fwl.name = 'wheel_f';
-    const fwr = fwl.clone();
-    fwr.position.x = 0.74;
-    // Yellow wheel rims
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0xf4c400, roughness: 0.45 });
-    const hubL = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.45, 10), rimMat);
-    hubL.rotation.z = Math.PI / 2;
-    hubL.position.copy(rwl.position);
-    const hubR = hubL.clone();
-    hubR.position.copy(rwr.position);
-    g.add(bonnet, cabBase, exhaust, seat, rwl, rwr, fwl, fwr, hubL, hubR);
-    addHeadlightCone(1.2, 1.56);
+    const fwr = makeWheel(0.44, 0.26, 0xfacc15);
+    fwr.position.set(0.76, 0.44, 1.28);
+    fwr.name = 'wheel_f';
+    const tL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.08), tailMat);
+    tL.position.set(-0.92, 1.58, -1.46);
+    tL.name = 'brake_light';
+    const tR = tL.clone();
+    tR.position.x = 0.92;
+    g.add(bonnet, grille, engineBlock, cabBase, exhaust, cap, seat, steerCol, steerWheel, rwl, rwr, fwl, fwr, tL, tR);
+    addHeadlightCone(1.22, 1.66);
+    addPlate('BR-56 T 8044', 0, 1.0, -1.44, Math.PI, '#facc15');
   }
   return g;
 }

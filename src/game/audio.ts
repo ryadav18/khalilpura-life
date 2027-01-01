@@ -84,16 +84,17 @@ export class VillageAudio {
       windSrc.connect(windFilter).connect(this.windGain).connect(this.masterGain);
       windSrc.start();
 
-      // Continuous vehicle engine oscillator (silent until driving!)
+      // Smooth warm vehicle engine oscillator (pleasant ear-friendly sine + filtered triangle purr!)
       this.engOsc = this.ctx.createOscillator();
       this.engSub = this.ctx.createOscillator();
-      this.engOsc.type = 'sawtooth';
-      this.engSub.type = 'triangle';
-      this.engOsc.frequency.value = 55;
-      this.engSub.frequency.value = 28;
+      this.engOsc.type = 'triangle';
+      this.engSub.type = 'sine';
+      this.engOsc.frequency.value = 52;
+      this.engSub.frequency.value = 26;
       this.engFilter = this.ctx.createBiquadFilter();
       this.engFilter.type = 'lowpass';
-      this.engFilter.frequency.value = 260;
+      this.engFilter.frequency.value = 180;
+      this.engFilter.Q.value = 0.8;
       this.engGain = this.ctx.createGain();
       this.engGain.gain.value = 0;
       this.engOsc.connect(this.engFilter);
@@ -160,26 +161,28 @@ export class VillageAudio {
     if (!this.ctx || !this.engOsc || !this.engSub || !this.engGain || !this.engFilter) return;
     const now = this.ctx.currentTime;
     if (!kind || kind === 'cycle' || this.muted || this.ctx.state !== 'running') {
-      this.engGain.gain.setTargetAtTime(0, now, 0.12);
+      this.engGain.gain.setTargetAtTime(0, now, 0.14);
       return;
     }
     const r = Math.min(1, Math.max(0, Math.abs(speedRatio)));
     if (kind === 'bike') {
-      this.engOsc.frequency.setTargetAtTime(62 + r * 115, now, 0.06);
-      this.engSub.frequency.setTargetAtTime(31 + r * 57, now, 0.06);
-      this.engFilter.frequency.setTargetAtTime(320 + r * 560, now, 0.08);
-      this.engGain.gain.setTargetAtTime(0.055 + r * 0.085, now, 0.08);
+      // Silky gentle twin-cylinder motorcycle purr (easy on ears!)
+      this.engOsc.frequency.setTargetAtTime(56 + r * 72, now, 0.08);
+      this.engSub.frequency.setTargetAtTime(28 + r * 36, now, 0.08);
+      this.engFilter.frequency.setTargetAtTime(160 + r * 240, now, 0.1);
+      this.engGain.gain.setTargetAtTime(0.028 + r * 0.042, now, 0.12);
     } else if (kind === 'auto') {
-      this.engOsc.frequency.setTargetAtTime(75 + r * 92, now, 0.06);
-      this.engSub.frequency.setTargetAtTime(38 + r * 46, now, 0.06);
-      this.engFilter.frequency.setTargetAtTime(420 + r * 480, now, 0.08);
-      this.engGain.gain.setTargetAtTime(0.06 + r * 0.075, now, 0.08);
+      // Soft mellow auto-rickshaw hum (zero harsh buzz)
+      this.engOsc.frequency.setTargetAtTime(64 + r * 58, now, 0.08);
+      this.engSub.frequency.setTargetAtTime(32 + r * 29, now, 0.08);
+      this.engFilter.frequency.setTargetAtTime(190 + r * 210, now, 0.1);
+      this.engGain.gain.setTargetAtTime(0.025 + r * 0.036, now, 0.12);
     } else {
-      // Heavy diesel Kisan Tractor chug!
-      this.engOsc.frequency.setTargetAtTime(38 + r * 52, now, 0.08);
-      this.engSub.frequency.setTargetAtTime(19 + r * 26, now, 0.08);
-      this.engFilter.frequency.setTargetAtTime(190 + r * 280, now, 0.09);
-      this.engGain.gain.setTargetAtTime(0.095 + r * 0.11, now, 0.09);
+      // Warm deep muffled Kisan Tractor diesel rumble
+      this.engOsc.frequency.setTargetAtTime(36 + r * 38, now, 0.09);
+      this.engSub.frequency.setTargetAtTime(18 + r * 19, now, 0.09);
+      this.engFilter.frequency.setTargetAtTime(125 + r * 150, now, 0.12);
+      this.engGain.gain.setTargetAtTime(0.045 + r * 0.055, now, 0.12);
     }
   }
 
@@ -213,7 +216,6 @@ export class VillageAudio {
       return;
     }
 
-    // Low heel thump
     const thump = this.ctx.createOscillator();
     const tg = this.ctx.createGain();
     thump.type = 'sine';
@@ -226,7 +228,6 @@ export class VillageAudio {
     thump.start(now);
     thump.stop(now + 0.08);
 
-    // Surface grit / crunch layer
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     const f = this.ctx.createBiquadFilter();
@@ -255,7 +256,6 @@ export class VillageAudio {
     src.connect(f).connect(ng).connect(this.masterGain);
     src.start(now, Math.random() * 1.6, dur + 0.02);
 
-    // Subtle interior echo tap
     if (surface === 'interior') {
       const echo = this.ctx.createOscillator();
       const eg = this.ctx.createGain();
@@ -277,24 +277,55 @@ export class VillageAudio {
       return;
     }
     const now = this.ctx.currentTime;
-    const freqs = kind === 'bike' ? [480, 610] : kind === 'auto' ? [390, 492] : [220, 277];
-    const dur = kind === 'tractor' ? 0.42 : 0.2;
+    // Warm pleasant harmonic dual-tone horn!
+    const freqs = kind === 'bike' ? [520, 655] : kind === 'auto' ? [415, 523] : [260, 328];
+    const dur = kind === 'tractor' ? 0.34 : 0.18;
     for (const freq of freqs) {
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
-      osc.type = kind === 'tractor' ? 'sawtooth' : 'square';
+      osc.type = 'triangle';
       const lp = this.ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = kind === 'tractor' ? 850 : 1400;
+      lp.frequency.value = kind === 'tractor' ? 680 : 1150;
       osc.frequency.setValueAtTime(freq, now);
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(kind === 'tractor' ? 0.12 : 0.08, now + 0.02);
-      g.gain.setValueAtTime(kind === 'tractor' ? 0.12 : 0.08, now + dur - 0.04);
+      g.gain.linearRampToValueAtTime(0.075, now + 0.025);
+      g.gain.setValueAtTime(0.075, now + dur - 0.04);
       g.gain.exponentialRampToValueAtTime(0.001, now + dur);
       osc.connect(lp).connect(g).connect(this.masterGain);
       osc.start(now);
       osc.stop(now + dur + 0.02);
     }
+  }
+
+  public playBump(heavy = false): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(heavy ? 115 : 145, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + (heavy ? 0.18 : 0.09));
+    g.gain.setValueAtTime(heavy ? 0.24 : 0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.2 : 0.1));
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+
+  public playBlock(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(460, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.09);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.12);
   }
 
   public playPunchSwing(): void {

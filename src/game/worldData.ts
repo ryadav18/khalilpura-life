@@ -526,11 +526,19 @@ export function generateKhalilpuraWorld(): WorldData {
     { id: 'dog_4', name: 'Sheru', x: 48, z: -10, homeX: 48, homeZ: -10, targetX: 44, targetZ: -20, yaw: -0.6, phase: 0.7, color: 0x9e6334, waitTimer: 0.8 },
   ];
 
-  // 3 Interactive Badmash / Troublemakers for Mukka & Danda combat!
+  // Solid furniture colliders inside Apna Ghar!
+  collidersBox.push({ id: 'furn_charpai', minX: hx + 1.0, maxX: hx + 3.4, minZ: hz + 0.65, maxZ: hz + 2.15, height: 0.7, kind: 'wall' });
+  collidersBox.push({ id: 'furn_kitchen', minX: hx - 3.65, maxX: hx - 0.95, minZ: hz + 2.35, maxZ: hz + 3.45, height: 0.9, kind: 'wall' });
+  collidersBox.push({ id: 'furn_table', minX: hx - 0.75, maxX: hx + 0.75, minZ: hz + 1.65, maxZ: hz + 2.75, height: 0.85, kind: 'wall' });
+  collidersBox.push({ id: 'furn_trunk', minX: hx + 3.2, maxX: hx + 4.4, minZ: hz - 0.9, maxZ: hz - 0.1, height: 0.6, kind: 'wall' });
+
+  // 5 Active Badmash Fighters (they chase, lunge, taunt, and HIT BACK!) + Boss Sheru Pehalwan!
   const badmashSeeds: BadmashNPC[] = [
-    { id: 'bm_1', name: 'Kallu Badmash', x: -64, z: 2.5, homeX: -64, homeZ: 2.5, yaw: 0.4, hp: 60, maxHp: 60, staggerTimer: 0, attackCooldown: 1.2, defeated: false, respawnTimer: 0, phase: 0, hitFlash: 0 },
-    { id: 'bm_2', name: 'Bittu Dada', x: -78, z: -2.0, homeX: -78, homeZ: -2.0, yaw: -0.5, hp: 75, maxHp: 75, staggerTimer: 0, attackCooldown: 1.4, defeated: false, respawnTimer: 0, phase: 1.8, hitFlash: 0 },
-    { id: 'bm_3', name: 'Munna Rangbaaz', x: 64, z: 2.0, homeX: 64, homeZ: 2.0, yaw: 2.4, hp: 65, maxHp: 65, staggerTimer: 0, attackCooldown: 1.5, defeated: false, respawnTimer: 0, phase: 3.1, hitFlash: 0 },
+    { id: 'bm_1', name: 'Kallu Badmash', x: -46, z: 2.0, homeX: -46, homeZ: 2.0, yaw: 0.4, hp: 65, maxHp: 65, damage: 10, staggerTimer: 0, attackCooldown: 1.0, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 0, hitFlash: 0, tauntCooldown: 4 },
+    { id: 'bm_2', name: 'Bittu Dada', x: -72, z: -2.0, homeX: -72, homeZ: -2.0, yaw: -0.5, hp: 80, maxHp: 80, damage: 12, staggerTimer: 0, attackCooldown: 1.1, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 1.8, hitFlash: 0, tauntCooldown: 6 },
+    { id: 'bm_3', name: 'Munna Rangbaaz', x: 64, z: 2.0, homeX: 64, homeZ: 2.0, yaw: 2.4, hp: 75, maxHp: 75, damage: 11, staggerTimer: 0, attackCooldown: 1.15, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 3.1, hitFlash: 0, tauntCooldown: 5 },
+    { id: 'bm_4', name: 'Tinku Chhapra', x: -16, z: -42, homeX: -16, homeZ: -42, yaw: 0.9, hp: 70, maxHp: 70, damage: 10, staggerTimer: 0, attackCooldown: 1.2, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 4.1, hitFlash: 0, tauntCooldown: 7 },
+    { id: 'bm_boss', name: 'Sheru Pehalwan (BOSS)', x: 28, z: 2.0, homeX: 28, homeZ: 2.0, yaw: -1.5, hp: 160, maxHp: 160, damage: 16, isBoss: true, staggerTimer: 0, attackCooldown: 0.95, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 2.2, hitFlash: 0, tauntCooldown: 3.5 },
   ];
 
   const interactables: InteractableDef[] = [

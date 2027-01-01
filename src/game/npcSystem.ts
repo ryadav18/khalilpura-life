@@ -79,28 +79,31 @@ export class NPCSystem {
       this.group.add(r.root);
     }
 
-    // Build Badmash fighters
+    // Build Badmash fighters (+ bigger crimson-vest Boss Sheru Pehalwan!)
     for (const bm of this.badmashList) {
       const bRoot = new THREE.Group();
       const rig = createHumanoidRig({
-        skin: 0x8a5332,
-        top: 0x262626,
-        bottom: 0x3b4d63,
-        gamcha: 0xb91c1c,
+        skin: bm.isBoss ? 0x7a4424 : 0x8a5332,
+        top: bm.isBoss ? 0x7f1d1d : 0x262626,
+        bottom: bm.isBoss ? 0x1e293b : 0x3b4d63,
+        gamcha: bm.isBoss ? 0xfacc15 : 0xb91c1c,
         bandana: true,
       });
+      rig.root.scale.setScalar(bm.isBoss ? 1.22 : 1.02);
       rig.dandaMesh.visible = true;
+      if (bm.isBoss) rig.dandaMesh.scale.set(1.3, 1.2, 1.3);
       bRoot.add(rig.root);
 
       // Overhead HP bar
+      const hpW = bm.isBoss ? 1.25 : 0.96;
       const hpBg = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.96, 0.14),
+        new THREE.PlaneGeometry(hpW, 0.16),
         new THREE.MeshBasicMaterial({ color: 0x1a120d, side: THREE.DoubleSide }),
       );
-      hpBg.position.set(0, 2.28, 0);
+      hpBg.position.set(0, bm.isBoss ? 2.95 : 2.35, 0);
       const hpFill = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.9, 0.09),
-        new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide }),
+        new THREE.PlaneGeometry(hpW - 0.06, 0.1),
+        new THREE.MeshBasicMaterial({ color: bm.isBoss ? 0xf59e0b : 0xef4444, side: THREE.DoubleSide }),
       );
       hpFill.position.set(0, 0, 0.02);
       hpBg.add(hpFill);
@@ -186,7 +189,9 @@ export class NPCSystem {
     playerZ: number,
     camX: number,
     camZ: number,
-    onBadmashAttack?: (dmg: number, name: string) => void,
+    collidersBox: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>,
+    onBadmashAttack?: (dmg: number, name: string, dirX: number, dirZ: number) => void,
+    onBadmashTaunt?: (name: string, text: string) => void,
   ): void {
     const dummy = this.dummy;
     const closeCandidates: Array<{ idx: number; dist: number; moving: boolean; swing: number }> = [];
@@ -224,10 +229,28 @@ export class NPCSystem {
         n.z = 8 + (cdz / cDist) * 4.3;
       }
 
+      // Solid NPC ↔ house/landmark wall collision push-out!
+      const nr = 0.42;
+      for (let bi = 0; bi < collidersBox.length; bi++) {
+        const b = collidersBox[bi];
+        if (n.x + nr > b.minX && n.x - nr < b.maxX && n.z + nr > b.minZ && n.z - nr < b.maxZ) {
+          const dl = Math.abs(n.x - b.minX);
+          const dr = Math.abs(b.maxX - n.x);
+          const dtb = Math.abs(n.z - b.minZ);
+          const db = Math.abs(b.maxZ - n.z);
+          const m = Math.min(dl, dr, dtb, db);
+          if (m === dl) n.x = b.minX - nr;
+          else if (m === dr) n.x = b.maxX + nr;
+          else if (m === dtb) n.z = b.minZ - nr;
+          else n.z = b.maxZ + nr;
+          n.waitTimer = 0.35;
+        }
+      }
+
       const dPlayer = Math.hypot(n.x - playerX, n.z - playerZ);
       const swing = moving ? Math.sin(elapsed * 7.2 * (n.speed / 1.8) + n.phase) * 0.45 : 0;
 
-      if (dPlayer < 16) {
+      if (dPlayer < 18) {
         closeCandidates.push({ idx: i, dist: dPlayer, moving, swing });
       }
     }
@@ -237,7 +260,6 @@ export class NPCSystem {
     const chosenHeroes = closeCandidates.slice(0, this.heroRigs.length);
     chosenHeroes.forEach((ch) => heroSet.add(ch.idx));
 
-    // Update InstancedMesh crowd (hide slots promoted to close-up HumanoidRig!)
     for (let i = 0; i < this.npcs.length; i++) {
       const n = this.npcs[i];
       if (heroSet.has(i)) {
@@ -303,7 +325,7 @@ export class NPCSystem {
     this.legRMesh.instanceMatrix.needsUpdate = true;
     this.hatMesh.instanceMatrix.needsUpdate = true;
 
-    // Update sculpted close-up Hero NPCs (eyes blinking, lip-sync mouth, wave!)
+    // Close-up sculpted Hero NPCs
     for (let k = 0; k < this.heroRigs.length; k++) {
       const rig = this.heroRigs[k];
       const slot = chosenHeroes[k];
@@ -315,7 +337,6 @@ export class NPCSystem {
       rig.root.visible = true;
       rig.root.position.set(n.x, 0, n.z);
       rig.root.scale.setScalar(n.scale);
-      // Look toward player when very close!
       const lookYaw = slot.dist < 5.2 ? Math.atan2(playerX - n.x, playerZ - n.z) : n.yaw;
       rig.root.rotation.y = lookYaw;
 
@@ -343,7 +364,13 @@ export class NPCSystem {
       animateMouthTalk(rig, talking, elapsed);
     }
 
-    // Update Badmash fighters (AI roam, chase nearby player, knockback, HP bar!)
+    // AGGRESSIVE Badmash & Boss AI (they spot, taunt, chase, WIND UP, LUNGE & HIT BACK!)
+    const taunts = [
+      'Oye hero! Ruk ja, aaj nahi bachega!',
+      'Khalilpura mein hamara raaj chalta hai!',
+      'Aa ja, danda dekh mera!',
+      'Bhaag mat, muqabla kar!',
+    ];
     for (const bm of this.badmashList) {
       const vis = this.badmashRigs.get(bm.id);
       if (!vis) continue;
@@ -363,38 +390,64 @@ export class NPCSystem {
 
       vis.root.visible = true;
       bm.hitFlash = Math.max(0, bm.hitFlash - dt * 5);
-      vis.rig.topMat.color.setHex(bm.hitFlash > 0.1 ? 0xff4444 : 0x262626);
+      vis.rig.topMat.color.setHex(bm.hitFlash > 0.1 ? 0xff4444 : bm.isBoss ? 0x7f1d1d : 0x262626);
+      bm.tauntCooldown = Math.max(0, bm.tauntCooldown - dt);
 
       if (bm.staggerTimer > 0) {
         bm.staggerTimer -= dt;
-        vis.rig.bodyGroup.rotation.x = -0.25;
+        bm.windupTimer = 0;
+        vis.rig.bodyGroup.rotation.x = -0.32;
+        vis.rig.armRPivot.rotation.x = -0.2;
       } else {
         vis.rig.bodyGroup.rotation.x = 0;
         const dx = playerX - bm.x;
         const dz = playerZ - bm.z;
         const d = Math.hypot(dx, dz);
-        if (d < 12 && d > 1.9) {
-          // Chase player menacingly!
-          bm.x += (dx / d) * 3.1 * dt;
-          bm.z += (dz / d) * 3.1 * dt;
+
+        if (d < 15 && bm.tauntCooldown <= 0) {
+          bm.tauntCooldown = 9 + Math.random() * 6;
+          onBadmashTaunt?.(bm.name, taunts[Math.floor(Math.random() * taunts.length)]);
+        }
+
+        if (bm.windupTimer > 0) {
+          // Visible overhead swing wind-up before hitting!
+          bm.windupTimer -= dt;
           bm.yaw = Math.atan2(dx, dz);
-          const sw = Math.sin(elapsed * 8.5 + bm.phase) * 0.55;
+          vis.rig.armRPivot.rotation.x = -2.75;
+          vis.rig.armRPivot.rotation.z = -0.35;
+          if (bm.windupTimer <= 0) {
+            // Execute lunge strike!
+            vis.rig.armRPivot.rotation.x = -0.45;
+            vis.rig.bodyGroup.rotation.x = 0.25;
+            if (d < 3.4) {
+              const ndx = dx / (d || 1);
+              const ndz = dz / (d || 1);
+              onBadmashAttack?.(bm.damage, bm.name, ndx, ndz);
+            }
+          }
+        } else if (d < 15 && d > 2.3) {
+          const chaseSpd = bm.isBoss ? 4.1 : 3.6;
+          bm.x += (dx / d) * chaseSpd * dt;
+          bm.z += (dz / d) * chaseSpd * dt;
+          bm.yaw = Math.atan2(dx, dz);
+          const sw = Math.sin(elapsed * 9.5 + bm.phase) * 0.6;
           vis.rig.legLPivot.rotation.x = sw;
           vis.rig.legRPivot.rotation.x = -sw;
-          vis.rig.armLPivot.rotation.x = -0.9;
+          vis.rig.armLPivot.rotation.x = -1.0;
           vis.rig.armRPivot.rotation.x = -1.1;
-        } else if (d <= 2.1) {
+          vis.rig.armRPivot.rotation.z = 0;
+        } else if (d <= 2.55) {
           bm.yaw = Math.atan2(dx, dz);
           bm.attackCooldown -= dt;
+          vis.rig.armLPivot.rotation.x = -1.2;
+          vis.rig.armRPivot.rotation.x = -1.3;
           if (bm.attackCooldown <= 0) {
-            bm.attackCooldown = 1.65;
-            vis.rig.armRPivot.rotation.x = -2.2;
-            onBadmashAttack?.(8, bm.name);
+            bm.attackCooldown = bm.isBoss ? 1.15 : 1.35;
+            bm.windupTimer = 0.34; // clear readable telegraph so player can Block or Counter!
           }
         } else {
-          // Patrol gently near home post
-          const px = bm.homeX + Math.sin(elapsed * 0.7 + bm.phase) * 3.5;
-          const pz = bm.homeZ + Math.cos(elapsed * 0.5 + bm.phase) * 2.5;
+          const px = bm.homeX + Math.sin(elapsed * 0.8 + bm.phase) * 4.5;
+          const pz = bm.homeZ + Math.cos(elapsed * 0.6 + bm.phase) * 3.0;
           const pdx = px - bm.x;
           const pdz = pz - bm.z;
           bm.x += pdx * dt * 1.4;
@@ -405,12 +458,30 @@ export class NPCSystem {
         }
       }
 
+      // Solid Badmash ↔ building wall collision push-out!
+      const br = bm.isBoss ? 0.56 : 0.45;
+      for (let bi = 0; bi < collidersBox.length; bi++) {
+        const b = collidersBox[bi];
+        if (bm.x + br > b.minX && bm.x - br < b.maxX && bm.z + br > b.minZ && bm.z - br < b.maxZ) {
+          const dl = Math.abs(bm.x - b.minX);
+          const dr = Math.abs(b.maxX - bm.x);
+          const dtb = Math.abs(bm.z - b.minZ);
+          const db = Math.abs(b.maxZ - bm.z);
+          const m = Math.min(dl, dr, dtb, db);
+          if (m === dl) bm.x = b.minX - br;
+          else if (m === dr) bm.x = b.maxX + br;
+          else if (m === dtb) bm.z = b.minZ - br;
+          else bm.z = b.maxZ + br;
+        }
+      }
+
       vis.root.position.set(bm.x, 0, bm.z);
       vis.rig.root.rotation.y = bm.yaw;
+      const hpW = bm.isBoss ? 1.19 : 0.9;
       const hpFrac = Math.max(0.01, bm.hp / bm.maxHp);
       vis.hpFill.scale.x = hpFrac;
-      vis.hpFill.position.x = -(1 - hpFrac) * 0.45;
-      vis.hpBg.lookAt(camX, 2.28, camZ);
+      vis.hpFill.position.x = -(1 - hpFrac) * (hpW / 2);
+      vis.hpBg.lookAt(camX, bm.isBoss ? 2.95 : 2.35, camZ);
       animateBlink(vis.rig, elapsed, bm.phase);
     }
   }
@@ -428,7 +499,7 @@ export class NPCSystem {
       const d = Math.hypot(dx, dz);
       if (d <= bestD) {
         const dot = d > 0.1 ? (dx * fx + dz * fz) / d : 1;
-        if (dot > -0.15) {
+        if (dot > -0.25) {
           bestD = d;
           best = bm;
         }
@@ -437,7 +508,8 @@ export class NPCSystem {
 
     if (!best) return { hit: null, defeated: false };
     best.hp = Math.max(0, best.hp - damage);
-    best.staggerTimer = 0.48;
+    best.staggerTimer = 0.42;
+    best.windupTimer = 0;
     best.hitFlash = 1.0;
     const dx = best.x - px;
     const dz = best.z - pz;
@@ -451,6 +523,59 @@ export class NPCSystem {
       return { hit: best, defeated: true };
     }
     return { hit: best, defeated: false };
+  }
+
+  public damageBadmashByName(name: string, fromX: number, fromZ: number, damage: number, knock: number): { hit: BadmashNPC | null; defeated: boolean } {
+    const bm = this.badmashList.find((b) => !b.defeated && b.name === name);
+    if (!bm) return { hit: null, defeated: false };
+    bm.hp = Math.max(0, bm.hp - damage);
+    bm.staggerTimer = 0.6;
+    bm.windupTimer = 0;
+    bm.hitFlash = 1.0;
+    const dx = bm.x - fromX;
+    const dz = bm.z - fromZ;
+    const d = Math.hypot(dx, dz) || 1;
+    bm.x += (dx / d) * knock;
+    bm.z += (dz / d) * knock;
+    if (bm.hp <= 0) {
+      bm.defeated = true;
+      bm.respawnTimer = 45;
+      return { hit: bm, defeated: true };
+    }
+    return { hit: bm, defeated: false };
+  }
+
+  public scatterNPCsOnHorn(hx: number, hz: number, radius = 9.0): number {
+    let count = 0;
+    for (const n of this.npcs) {
+      const dx = n.x - hx;
+      const dz = n.z - hz;
+      const d = Math.hypot(dx, dz);
+      if (d < radius && d > 0.05) {
+        n.targetX = n.x + (dx / d) * 6.5;
+        n.targetZ = n.z + (dz / d) * 6.5;
+        n.waitTimer = 0;
+        count++;
+      }
+    }
+    return count;
+  }
+
+  public dodgeNPCNear(px: number, pz: number, radius = 3.2): VillagerNPC | null {
+    let panicked: VillagerNPC | null = null;
+    for (const n of this.npcs) {
+      const dx = n.x - px;
+      const dz = n.z - pz;
+      const d = Math.hypot(dx, dz);
+      if (d < radius && d > 0.05) {
+        // Side-step away sharply
+        n.targetX = n.x + (dx / d) * 5.2;
+        n.targetZ = n.z + (dz / d) * 5.2;
+        n.waitTimer = 0;
+        if (!panicked) panicked = n;
+      }
+    }
+    return panicked;
   }
 
   public getNearestNPC(px: number, pz: number, maxDist = 4.6): VillagerNPC | null {
@@ -467,7 +592,7 @@ export class NPCSystem {
     return best;
   }
 
-  public getNearestBadmash(px: number, pz: number, maxDist = 9): { name: string; hp: number; maxHp: number } | null {
+  public getNearestBadmash(px: number, pz: number, maxDist = 11): { name: string; hp: number; maxHp: number; isBoss?: boolean } | null {
     let best: BadmashNPC | null = null;
     let bestD = maxDist;
     for (const bm of this.badmashList) {
@@ -478,7 +603,7 @@ export class NPCSystem {
         best = bm;
       }
     }
-    return best ? { name: best.name, hp: best.hp, maxHp: best.maxHp } : null;
+    return best ? { name: best.name, hp: best.hp, maxHp: best.maxHp, isBoss: best.isBoss } : null;
   }
 
   public talkTo(npc: VillagerNPC): string {

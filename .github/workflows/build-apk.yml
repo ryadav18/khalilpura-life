@@ -59,13 +59,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          NOTES="Direct Android APK download for **Khalilpura: Zindagi v2.0.0** (Arwal, Bihar — PIN 804426). Includes sculpted 3D characters, voice dialogue, Hero Cycle/Splendor Bike/BR-56 Auto/Tractor, openable doors & walkable Apna Ghar interior, 10-level story missions, Mukka & Danda combat, 5-surface footsteps, dogs, Akhara training & dynamic weather/day-night!"
+          NOTES="Direct Android APK download for **Khalilpura: Zindagi v3.0.0** (Arwal, Bihar — PIN 804426). Close shoulder-height camera (zoom removed), upgraded realistic BR-56 vehicles with pleasant engine/horn sounds, 12-chapter dramatic story with full start-to-end farming (Plow → Sow → Water → Harvest), attacking enemies & Boss Sheru Pehalwan, solid physical collisions/knockback, red damage vignette, Block (Bachao) stance, Quick Heal, story cut-ins, NPC dodge & horn scatter, dust/spark FX, painted BR-56 plates & brake lights!"
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest Khalilpura-Life-debug.apk --clobber
-            gh release edit latest --title "Khalilpura: Zindagi v2.0.0 (Android APK)" --notes "$NOTES"
+            gh release edit latest --title "Khalilpura: Zindagi v3.0.0 (Android APK)" --notes "$NOTES"
           else
             gh release create latest Khalilpura-Life-debug.apk \
-              --title "Khalilpura: Zindagi v2.0.0 (Android APK)" \
+              --title "Khalilpura: Zindagi v3.0.0 (Android APK)" \
               --notes "$NOTES" \
               --latest
           fi

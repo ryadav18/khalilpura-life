@@ -13,12 +13,11 @@ export class VillageHUD {
   private lastModalKey = '';
   private titleName = 'Raju Yadav';
 
-  // TRUE independent multi-touch state (joystick + camera + pinch work simultaneously!)
+  // TRUE independent multi-touch state (joystick + camera look simultaneously — zoom removed!)
   private joyTouchId: number | null = null;
   private joyOrigin = { x: 0, y: 0 };
   private camTouchId: number | null = null;
   private camLast = { x: 0, y: 0 };
-  private pinchDist: number | null = null;
   private keys = new Set<string>();
   private mouseDrag = false;
 
@@ -39,10 +38,10 @@ export class VillageHUD {
         <div class="title-bg" style="background-image:url('./splash.jpg')"></div>
         <div class="title-scrim"></div>
         <div class="title-card">
-          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v2.0.0</div>
+          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v3.0.0</div>
           <h1>Khalilpura: <span>Zindagi</span></h1>
           <p class="title-sub">
-            Realistic 3D village update — <b>Sculpted Characters</b>, <b>Voice Dialogue</b>, <b>Bike / Auto BR-56 / Tractor</b>, <b>Openable Doors & Interiors</b>, <b>10-Level Story</b> & <b>Mukka / Danda Action!</b>
+            Action & Realism Update — <b>Close Shoulder Camera</b>, <b>BR-56 Realistic Vehicles</b>, <b>12-Chapter Story + Full Kheti</b>, <b>Attacking Enemies & Boss Sheru</b> & <b>Solid Collisions!</b>
           </p>
           <div class="title-name-row">
             <label for="player-name-input">Aapka Naam</label>
@@ -55,10 +54,10 @@ export class VillageHUD {
           <div class="title-chips">
             <span>108 Houses</span>
             <span>340 Villagers</span>
-            <span>4 BR-56 Vehicles</span>
-            <span>10 Story Missions</span>
-            <span>Mukka & Danda</span>
-            <span>Voice Chat</span>
+            <span>Boss Sheru Pehalwan</span>
+            <span>12 Story Chapters</span>
+            <span>BR-56 Realistic</span>
+            <span>Full Collisions</span>
           </div>
         </div>
       </div>
@@ -67,8 +66,18 @@ export class VillageHUD {
         <!-- Multi-touch camera look layer -->
         <div id="cam-zone" class="cam-zone"></div>
 
+        <!-- Red screen damage vignette flash -->
+        <div id="damage-vignette" class="damage-vignette"></div>
+
         <!-- Floating 3D-projected Damage / XP / ₹ Popups -->
         <div id="popup-layer" class="popup-layer"></div>
+
+        <!-- Dramatic Story Chapter Cut-In Banner -->
+        <div id="story-cutin" class="story-cutin" style="display:none">
+          <div class="sci-eyebrow" id="sci-level">CHAPTER 1</div>
+          <div class="sci-title" id="sci-title">Subah Ki Lalkaar</div>
+          <div class="sci-text" id="sci-story">Story line</div>
+        </div>
 
         <!-- Top Left: Profile, Needs & Mission Tracker -->
         <div class="hud-tl">
@@ -90,11 +99,12 @@ export class VillageHUD {
             <div class="need-item" id="need-bladder"><span>Shauch</span><div class="nbar"><i id="bar-bladder"></i></div></div>
             <div class="need-item" id="need-health"><span>Sehat</span><div class="nbar"><i id="bar-health"></i></div></div>
           </div>
+          <button id="btn-heal" class="heal-pill" style="display:none">${ICONS.heal} <span id="lbl-heal">Chai/Litti Heal</span></button>
           <div class="area-pill" id="hud-area">Apna Ghar • grass</div>
           <button id="btn-mission-pill" class="mission-pill">
             <span class="mini-icon">${ICONS.target}</span>
             <div class="mission-copy">
-              <strong id="hud-m-title">L1: Subah Ki Shuruat</strong>
+              <strong id="hud-m-title">L1: Subah Ki Lalkaar</strong>
               <span id="hud-m-obj">Chapa-kal par haath-muh dho (0/1)</span>
             </div>
           </button>
@@ -116,8 +126,9 @@ export class VillageHUD {
             <span id="hud-wp-text">Waypoint</span>
             <button id="btn-clear-wp" aria-label="Clear waypoint">${ICONS.close}</button>
           </div>
-          <div id="hud-toast" class="hud-toast" style="display:none"></div>
         </div>
+
+        <div id="hud-toast" class="hud-toast" style="display:none"></div>
 
         <!-- Top Right: Audio/Voice/Life/Pause + Minimap -->
         <div class="hud-tr">
@@ -159,11 +170,12 @@ export class VillageHUD {
           </div>
         </div>
 
-        <!-- Bottom Right: Combat (Mukka/Danda), Vehicle (Ride/Horn), Jump & Context Action -->
+        <!-- Bottom Right: Combat (Danda/Mukka/Block), Vehicle (Ride/Horn), Jump & Context Action -->
         <div class="controls-br">
           <div class="combat-col" id="combat-col">
             <button id="btn-danda" class="ctrl-round combat" title="Danda Stick (K)">${ICONS.stick}<span>Danda</span></button>
             <button id="btn-punch" class="ctrl-round combat" title="Mukka Punch (J)">${ICONS.fist}<span>Mukka</span></button>
+            <button id="btn-block" class="ctrl-round guard" title="Bachao / Block (Q or L)">${ICONS.shield}<span>Bachao</span></button>
           </div>
           <div class="secondary-btns">
             <button id="btn-cycle" class="ctrl-round" title="Ride / Exit Vehicle (F)">${ICONS.bike}<span id="lbl-veh">Ride</span></button>
@@ -211,6 +223,7 @@ export class VillageHUD {
     this.root.querySelector('#btn-open-map')!.addEventListener('click', () => this.engine.setShopMode('map'));
     this.root.querySelector('#btn-mission-pill')!.addEventListener('click', () => this.engine.setShopMode('missions'));
     this.root.querySelector('#btn-clear-wp')!.addEventListener('click', () => this.engine.clearWaypoint());
+    this.root.querySelector('#btn-heal')!.addEventListener('click', () => this.engine.quickHeal());
     this.root.querySelector('#btn-dlg-close')!.addEventListener('click', () => this.engine.closeDialogue());
     this.root.querySelector('#btn-dlg-voice')!.addEventListener('click', () => {
       if (this.lastSnap?.activeDialogue) {
@@ -221,6 +234,19 @@ export class VillageHUD {
     this.root.querySelector('#btn-action')!.addEventListener('click', () => this.engine.triggerInteract());
     this.root.querySelector('#btn-punch')!.addEventListener('click', () => this.engine.triggerAttack('punch'));
     this.root.querySelector('#btn-danda')!.addEventListener('click', () => this.engine.triggerAttack('danda'));
+
+    const btnBlock = this.root.querySelector('#btn-block') as HTMLElement;
+    const startBlock = (e: Event) => {
+      e.preventDefault();
+      this.engine.setBlocking(true);
+    };
+    const endBlock = () => this.engine.setBlocking(false);
+    btnBlock.addEventListener('touchstart', startBlock, { passive: false });
+    btnBlock.addEventListener('touchend', endBlock);
+    btnBlock.addEventListener('touchcancel', endBlock);
+    btnBlock.addEventListener('mousedown', startBlock);
+    window.addEventListener('mouseup', endBlock);
+
     this.root.querySelector('#btn-cycle')!.addEventListener('click', () => this.engine.toggleNearestVehicle());
     this.root.querySelector('#btn-bell')!.addEventListener('click', () => this.engine.ringBell());
     this.root.querySelector('#btn-jump')!.addEventListener('click', () => this.engine.triggerJump());
@@ -292,17 +318,11 @@ export class VillageHUD {
     joyZone.addEventListener('touchend', endJoyByTouches);
     joyZone.addEventListener('touchcancel', endJoyByTouches);
 
-    // Camera multi-touch orbit & pinch (never blocks joystick touch!)
+    // Camera multi-touch orbit (never blocks joystick touch — zoom completely removed!)
     camZone.addEventListener(
       'touchstart',
       (e) => {
         this.engine.audio.unlock();
-        if (e.touches.length >= 2) {
-          this.pinchDist = Math.hypot(
-            e.touches[0].clientX - e.touches[1].clientX,
-            e.touches[0].clientY - e.touches[1].clientY,
-          );
-        }
         if (this.camTouchId === null) {
           for (let i = 0; i < e.changedTouches.length; i++) {
             const t = e.changedTouches[i];
@@ -320,22 +340,13 @@ export class VillageHUD {
     camZone.addEventListener(
       'touchmove',
       (e) => {
-        if (e.touches.length >= 2 && this.pinchDist !== null) {
-          const d = Math.hypot(
-            e.touches[0].clientX - e.touches[1].clientX,
-            e.touches[0].clientY - e.touches[1].clientY,
-          );
-          this.engine.zoomCamera((this.pinchDist - d) * 0.04);
-          this.pinchDist = d;
-          return;
-        }
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
           if (t.identifier === this.camTouchId) {
             const dx = t.clientX - this.camLast.x;
             const dy = t.clientY - this.camLast.y;
             this.camLast = { x: t.clientX, y: t.clientY };
-            this.engine.orbitCamera(dx * 0.007, dy * 0.0045);
+            this.engine.orbitCamera(dx * 0.007, dy * 0.0038);
           }
         }
       },
@@ -348,12 +359,11 @@ export class VillageHUD {
           this.camTouchId = null;
         }
       }
-      if (e.touches.length < 2) this.pinchDist = null;
     };
     camZone.addEventListener('touchend', endCamByTouches);
     camZone.addEventListener('touchcancel', endCamByTouches);
 
-    // Desktop Mouse Drag + Wheel Zoom
+    // Desktop Mouse Drag (no wheel zoom!)
     camZone.addEventListener('mousedown', (e) => {
       this.mouseDrag = true;
       this.camLast = { x: e.clientX, y: e.clientY };
@@ -364,10 +374,9 @@ export class VillageHUD {
       const dx = e.clientX - this.camLast.x;
       const dy = e.clientY - this.camLast.y;
       this.camLast = { x: e.clientX, y: e.clientY };
-      this.engine.orbitCamera(dx * 0.006, dy * 0.004);
+      this.engine.orbitCamera(dx * 0.006, dy * 0.0035);
     });
     window.addEventListener('mouseup', () => (this.mouseDrag = false));
-    camZone.addEventListener('wheel', (e) => this.engine.zoomCamera(e.deltaY * 0.012), { passive: true });
 
     // Keyboard controls
     const syncKeys = () => {
@@ -381,6 +390,7 @@ export class VillageHUD {
       this.engine.inputX = ix;
       this.engine.inputY = iy;
       this.engine.sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+      this.engine.setBlocking(this.keys.has('KeyQ') || this.keys.has('KeyL'));
     };
 
     window.addEventListener('keydown', (e) => {
@@ -393,6 +403,7 @@ export class VillageHUD {
       else if (e.code === 'KeyB') this.engine.ringBell();
       else if (e.code === 'KeyJ') this.engine.triggerAttack('punch');
       else if (e.code === 'KeyK') this.engine.triggerAttack('danda');
+      else if (e.code === 'KeyH') this.engine.quickHeal();
       else if (e.code === 'KeyM') this.engine.setShopMode(this.lastSnap?.shopMode === 'map' ? null : 'map');
     });
     window.addEventListener('keyup', (e) => {
@@ -459,11 +470,38 @@ export class VillageHUD {
       spEl.style.display = 'none';
     }
 
-    // Badmash HP alert bar
+    // Damage Vignette Flash
+    const vigEl = this.root.querySelector('#damage-vignette') as HTMLElement;
+    vigEl.style.opacity = `${Math.min(0.85, snap.damageFlash * 0.85)}`;
+
+    // Dramatic Story Chapter Cut-In Banner
+    const sciEl = this.root.querySelector('#story-cutin') as HTMLElement;
+    if (snap.storyCutIn) {
+      sciEl.style.display = 'block';
+      (this.root.querySelector('#sci-level') as HTMLElement).textContent = `CHAPTER ${snap.storyCutIn.level} / ${snap.totalMissions}`;
+      (this.root.querySelector('#sci-title') as HTMLElement).textContent = snap.storyCutIn.title;
+      (this.root.querySelector('#sci-story') as HTMLElement).textContent = snap.storyCutIn.story;
+    } else {
+      sciEl.style.display = 'none';
+    }
+
+    // Quick Heal pill (shows when HP < 75%)
+    const healBtn = this.root.querySelector('#btn-heal') as HTMLElement;
+    if (snap.stats.health < 75) {
+      healBtn.style.display = 'inline-flex';
+      const lbl = snap.inventory.litti > 0 ? `Heal: Litti (${snap.inventory.litti})` : snap.inventory.sattu > 0 ? `Heal: Sattu (${snap.inventory.sattu})` : 'Chai Heal (₹25)';
+      (this.root.querySelector('#lbl-heal') as HTMLElement).textContent = lbl;
+    } else {
+      healBtn.style.display = 'none';
+    }
+
+    // Badmash / Boss HP alert bar
     const bmEl = this.root.querySelector('#hud-badmash-bar') as HTMLElement;
     if (snap.nearbyBadmash) {
       bmEl.style.display = 'block';
-      (this.root.querySelector('#bm-name') as HTMLElement).textContent = `${snap.nearbyBadmash.name} (${snap.nearbyBadmash.hp}/${snap.nearbyBadmash.maxHp})`;
+      bmEl.classList.toggle('boss', !!snap.nearbyBadmash.isBoss);
+      const cleanName = snap.nearbyBadmash.name.replace(/\s*\(BOSS\)/i, '');
+      (this.root.querySelector('#bm-name') as HTMLElement).textContent = `${snap.nearbyBadmash.isBoss ? 'BOSS • ' : ''}${cleanName} (${snap.nearbyBadmash.hp}/${snap.nearbyBadmash.maxHp})`;
       (this.root.querySelector('#bm-fill') as HTMLElement).style.width = `${Math.round((snap.nearbyBadmash.hp / snap.nearbyBadmash.maxHp) * 100)}%`;
     } else {
       bmEl.style.display = 'none';
@@ -483,9 +521,9 @@ export class VillageHUD {
       wpPill.style.display = 'none';
     }
 
-    // Toast
+    // Toast (suppressed briefly during Story Cut-In so they never overlap)
     const toastEl = this.root.querySelector('#hud-toast') as HTMLElement;
-    if (snap.toast) {
+    if (snap.toast && !snap.storyCutIn) {
       toastEl.style.display = 'block';
       toastEl.textContent = snap.toast.text;
       toastEl.className = `hud-toast tone-${snap.toast.tone}`;
@@ -533,6 +571,7 @@ export class VillageHUD {
     const combatCol = this.root.querySelector('#combat-col') as HTMLElement;
     combatCol.style.display = snap.activeVehicle ? 'none' : 'flex';
     this.root.querySelector('#btn-danda')!.classList.toggle('active', snap.dandaEquipped);
+    this.root.querySelector('#btn-block')!.classList.toggle('active', snap.blocking);
     this.root.querySelector('#btn-cycle')!.classList.toggle('active', !!snap.activeVehicle);
     (this.root.querySelector('#lbl-veh') as HTMLElement).textContent = snap.activeVehicle ? 'Exit' : 'Ride';
     (this.root.querySelector('#lbl-horn') as HTMLElement).textContent = snap.activeVehicle?.kind === 'cycle' ? 'Bell' : 'Horn';
@@ -616,13 +655,13 @@ export class VillageHUD {
     if (snap.paused) {
       backdrop.style.display = 'flex';
       card.innerHTML = `
-        <div class="modal-head"><h2>Khalilpura v2.0.0 — Paused</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="modal-head"><h2>Khalilpura v3.0.0 — Paused</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
         <div class="modal-list">
           <button class="btn-primary" id="p-resume">Wapas Khele (Resume)</button>
-          <button class="btn-secondary" id="p-missions">Story & Missions (${snap.missionsDone}/${snap.totalMissions})</button>
+          <button class="btn-secondary" id="p-missions">Story Chapters (${snap.missionsDone}/${snap.totalMissions})</button>
           <button class="btn-secondary" id="p-save-new">Nayi Zindagi Start</button>
         </div>
-        <p class="hint-text">Mobile Multi-Touch: Left thumb Joystick • Right thumb drag Camera simultaneously • Pinch Zoom • Mukka / Danda / Ride / Horn buttons!<br/>PC: WASD move • Mouse drag • E interact • F Bike/Auto/Tractor • J Mukka • K Danda • B Horn • M Map</p>
+        <p class="hint-text">Mobile Multi-Touch: Left thumb Joystick • Right thumb drag Camera • Mukka / Danda / Bachao (Hold Block!) / Ride / Horn / Heal!<br/>PC: WASD move • Mouse drag • E interact • F Vehicle • J Mukka • K Danda • Q/L Block • H Heal • B Horn • M Map</p>
       `;
       card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setPaused(false));
       card.querySelector('#p-resume')!.addEventListener('click', () => this.engine.setPaused(false));
@@ -785,13 +824,14 @@ export class VillageHUD {
       card.querySelector('#lp-missions')!.addEventListener('click', () => this.engine.setShopMode('missions'));
       card.querySelector('#lp-age')!.addEventListener('click', () => this.engine.advanceAgeManual());
     } else if (snap.shopMode === 'map') {
-      const places = [
-        { name: 'Apna Ghar (Door)', x: -24, z: 16.5 },
-        { name: 'Splendor Bike', x: -16.5, z: 8.4 },
-        { name: 'Auto BR-56', x: 11, z: 3.5 },
-        { name: 'Kisan Tractor', x: -134, z: 16 },
-        { name: 'Badmash Mod', x: -58, z: 2.5 },
-        { name: 'Akhara Training', x: -36, z: -56 },
+      const places: Array<{ name: string; x: number; z: number; yaw?: number }> = [
+        { name: 'Apna Ghar (Door)', x: -24, z: 16.5, yaw: 0 },
+        { name: 'Splendor Bike', x: -16.5, z: 8.8, yaw: Math.PI },
+        { name: 'Auto BR-56', x: 11, z: 3.5, yaw: -Math.PI / 2 },
+        { name: 'Kisan Tractor', x: -134, z: 16, yaw: Math.PI },
+        { name: 'Sheru Boss (Chowk)', x: 22, z: 2, yaw: Math.PI / 2 },
+        { name: 'Badmash Mod', x: -58, z: 2.5, yaw: Math.PI / 2 },
+        { name: 'Akhara Training', x: -36, z: -56, yaw: Math.PI },
         { name: 'Chai & Kirana Bazar', x: 20, z: 10 },
         { name: 'Apni Dukan', x: 20, z: -9 },
         { name: 'Khalilpura Chowk', x: -2, z: 4 },
@@ -833,7 +873,7 @@ export class VillageHUD {
       card.querySelectorAll('[data-go]').forEach((el) =>
         el.addEventListener('click', () => {
           const p = places[Number(el.getAttribute('data-go'))];
-          this.engine.teleportTo(p.x, p.z, p.name);
+          this.engine.teleportTo(p.x, p.z, p.name, p.yaw);
         }),
       );
     }

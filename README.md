@@ -1,4 +1,4 @@
-# Khalilpura: Zindagi v2.0.0 (खलीलपुरा: ज़िंदगी)
+# Khalilpura: Zindagi v3.0.0 (खलीलपुरा: ज़िंदगी)
 
 **Open-World 3D Human Life Journey & Action Game** set in **Khalilpura village, Arwal district, Bihar, India (PIN 804426)** — built for **Android APK (Capacitor 7 + GitHub Actions)** and WebGL2!
 
@@ -9,7 +9,25 @@
 - **Latest Direct APK:** https://github.com/ryadav18/khalilpura-life/releases/download/latest/Khalilpura-Life-debug.apk
 - **Releases Page:** https://github.com/ryadav18/khalilpura-life/releases/tag/latest
 
-## What's New in v2.0.0
+## What's New in v3.0.0
+
+### User-Requested Upgrades
+1. **Close Shoulder-Level Camera + Zoom Removed**: Camera now stays locked close behind player height (`camDist = 4.65m`, `camPitch` clamped `[-0.05, 0.34]`, max height `3.0m`) — zero high overhead view, pinch-zoom & wheel-zoom completely removed!
+2. **Realistic BR-56 Vehicle Rendering + Ear-Friendly Audio**: Rebuilt Hero Cycle, Splendor Bike, Auto-Rickshaw & Kisan Tractor with sculpted tanks, chrome forks/mirrors, mudguards, exhausts, canopies, spoked/lug tires, painted `BR-56` license plates & working rear brake lights. Engine oscillators softened from harsh sawtooth to warm low-passed triangle/sine purr + pleasant dual-tone triangle horns!
+3. **12-Chapter Dramatic Story + Full Farming + Aggressive Enemies & Boss Fight**: Full start-to-end kheti missions (**Plow → Sow → Water → Harvest**), plus **5 attacking fighters** (`Kallu Badmash`, `Bittu Dada`, `Munna Rangbaaz`, `Tinku Chhapra`) and **Boss `Sheru Pehalwan`** who chase, taunt, telegraph overhead swings, and actually hit back!
+4. **Real Physical Collisions & Knockback Physics**: Solid collisions for player ↔ villagers, Badmash, parked vehicles, cows, dogs, Apna Ghar furniture & walls; driving vehicles rebound solidly off walls and ram Badmash for damage; Badmash & NPCs collide solidly with building walls.
+
+### 8 Bonus v3.0.0 Features Added
+1. **Red Damage Vignette + Boss Banner + Knockout Recovery** (wake up on Apna Ghar charpai at 72 HP if knocked out).
+2. **Dynamic Camera Wall-Occlusion Guard** (pulls camera closer so walls never block your view).
+3. **Pooled 3D Dust/Spark Burst FX + Impact Ring** on combat hits & collisions.
+4. **Painted `BR-56` Number Plates + Working Rear Brake Lights** on braking.
+5. **Dramatic Story Chapter Cut-In Banner** with auto-spoken narrator line when unlocking chapters.
+6. **NPC Dodge / Panic Reaction** when player sprints into them or swings nearby.
+7. **Road-Clearing Horn** (`scatterNPCsOnHorn` scatters villagers & street dogs off the road ahead!).
+8. **Block / Guard (`Bachao`) Stance** (-70% enemy damage!) + **Quick Heal Pill** (`Litti/Sattu/₹25 Chai`) when HP < 75% + Android `versionCode 3 / versionName "3.0.0"`.
+
+## Earlier Updates (v2.0.0)
 
 ### User-Requested Upgrades
 1. **Realistic 3D Sculpted Characters + Smart Chase Camera + True Multi-Touch + Drivable Vehicles**:

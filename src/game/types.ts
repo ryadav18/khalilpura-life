@@ -170,12 +170,16 @@ export interface BadmashNPC {
   yaw: number;
   hp: number;
   maxHp: number;
+  damage: number;
+  isBoss?: boolean;
   staggerTimer: number;
   attackCooldown: number;
+  windupTimer: number;
   defeated: boolean;
   respawnTimer: number;
   phase: number;
   hitFlash: number;
+  tauntCooldown: number;
 }
 
 export interface DogNPC {
@@ -326,7 +330,10 @@ export interface HudSnapshot {
   inventory: Inventory;
   nearbyInteract: InteractableDef | null;
   nearbyNpc: VillagerNPC | null;
-  nearbyBadmash: { name: string; hp: number; maxHp: number } | null;
+  nearbyBadmash: { name: string; hp: number; maxHp: number; isBoss?: boolean } | null;
+  damageFlash: number;
+  blocking: boolean;
+  storyCutIn: { level: number; title: string; story: string } | null;
   busyAction: { label: string; progress: number } | null;
   toast: { id: number; text: string; tone: 'info' | 'good' | 'warn' | 'funny' } | null;
   memories: string[];

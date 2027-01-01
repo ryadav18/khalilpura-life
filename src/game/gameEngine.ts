@@ -51,6 +51,11 @@ export class GameEngine {
   private hitStopTimer = 0;
   private combatCooldown = 0;
   private impactRingLife = 0;
+  private damageFlash = 0;
+  private storyCutIn: { level: number; title: string; story: string; timer: number } | null = null;
+  private bumpCooldown = 0;
+  private dustParticles: Array<{ mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number }> = [];
+  private dustGroup = new THREE.Group();
   private bagSwing = 0;
   private lastEnteredHome = false;
   private barkTimer = 14;
@@ -97,7 +102,7 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.25, 500);
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 500);
 
     const sky = createSkyDome();
     this.skyUniforms = sky.uniforms;
@@ -133,6 +138,19 @@ export class GameEngine {
     this.weatherSys = new WeatherSystem(this.village.smokeSources);
     this.scene.add(this.weatherSys.group);
 
+    // Pooled 3D impact dust & spark burst particles
+    const puffGeo = new THREE.SphereGeometry(0.12, 6, 5);
+    for (let i = 0; i < 24; i++) {
+      const m = new THREE.Mesh(
+        puffGeo,
+        new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0, depthWrite: false }),
+      );
+      m.visible = false;
+      this.dustGroup.add(m);
+      this.dustParticles.push({ mesh: m, vx: 0, vy: 0, vz: 0, life: 0 });
+    }
+    this.scene.add(this.dustGroup);
+
     this.player = new PlayerController(this.state.playerPos.x, this.state.playerPos.z);
     this.player.yaw = this.state.playerPos.yaw;
     this.player.camYaw = this.state.playerPos.yaw + Math.PI;
@@ -162,7 +180,7 @@ export class GameEngine {
       xp: s.xp ?? 0,
       level: s.level ?? 1,
       badmashDefeated: s.badmashDefeated ?? 0,
-      currentMissionIdx: s.currentMissionIdx ?? 0,
+      currentMissionIdx: Math.min(Math.max(0, s.currentMissionIdx ?? 0), STORY_MISSIONS.length),
       missionProgress: s.missionProgress ?? 0,
       completedMissions: s.completedMissions ?? [],
     };
@@ -170,7 +188,7 @@ export class GameEngine {
 
   private createFreshState(generation: number, playerName: string): SaveData {
     return {
-      version: 1,
+      version: 3,
       playerName,
       generation,
       ageYears: generation === 1 ? 8 : 6,
@@ -231,7 +249,7 @@ export class GameEngine {
         watered: p.watered,
       })),
       playerPos: { x: PLAYER_HOME_POS.x, z: PLAYER_HOME_POS.z - 8.2, yaw: Math.PI },
-      memories: ['Khalilpura v2.0 mein naya safar shuru hua (PIN 804426, Arwal, Bihar)!'],
+      memories: ['Khalilpura v3.0 mein naya safar shuru hua (PIN 804426, Arwal, Bihar)!'],
       autoWeather: true,
       muted: false,
     };
@@ -258,6 +276,33 @@ export class GameEngine {
     return loadSave() !== null;
   }
 
+  private triggerStoryCutIn(level: number, title: string, story: string): void {
+    this.storyCutIn = { level, title, story, timer: 4.2 };
+    if (this.state.speechEnabled) {
+      this.audio.speak(`Chapter ${level}, ${title}. ${story}`, 'M');
+    }
+  }
+
+  private spawnImpactBurst(wx: number, wy: number, wz: number, colorHex: number, count = 8): void {
+    let spawned = 0;
+    for (const p of this.dustParticles) {
+      if (p.life > 0) continue;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.6 + Math.random() * 3.2;
+      p.vx = Math.cos(ang) * spd;
+      p.vy = 1.4 + Math.random() * 2.8;
+      p.vz = Math.sin(ang) * spd;
+      p.life = 0.42 + Math.random() * 0.25;
+      p.mesh.position.set(wx, wy, wz);
+      p.mesh.scale.setScalar(0.8 + Math.random() * 0.6);
+      const mat = p.mesh.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(colorHex);
+      mat.opacity = 0.9;
+      p.mesh.visible = true;
+      if (++spawned >= count) break;
+    }
+  }
+
   public startGame(isNew = false, playerName?: string): void {
     this.audio.unlock();
     if (isNew) {
@@ -267,8 +312,12 @@ export class GameEngine {
       this.player.x = this.state.playerPos.x;
       this.player.z = this.state.playerPos.z;
       this.player.yaw = this.state.playerPos.yaw;
+      this.player.camYaw = Math.PI;
+      this.player.camPitch = 0.09;
       this.player.activeVehicle = null;
       this.player.dandaEquipped = false;
+      this.player.blocking = false;
+      this.damageFlash = 0;
       this.village.updateHouseLevel(1);
       this.updateDukanSign();
       this.lifeComplete = false;
@@ -279,7 +328,12 @@ export class GameEngine {
     this.paused = false;
     this.audio.playBirdChirp();
     const curM = STORY_MISSIONS[this.state.currentMissionIdx];
-    this.showToast(`Swagat hai ${this.state.playerName}! Mission ${curM ? curM.level : 1}: ${curM ? curM.title : 'Free Play'}`, 'good');
+    if (curM) {
+      this.triggerStoryCutIn(curM.level, curM.title, curM.story);
+      this.showToast(`Swagat hai ${this.state.playerName}! Chapter ${curM.level}: ${curM.title}`, 'good');
+    } else {
+      this.showToast(`Swagat hai ${this.state.playerName}! Khalilpura Free Play`, 'good');
+    }
     this.emitHud();
   }
 
@@ -317,14 +371,15 @@ export class GameEngine {
       this.state.missionProgress = 0;
       this.state.currentMissionIdx++;
       this.audio.playMissionUp();
-      this.addMemory(`Mission Poora: ${m.title} (+₹${m.rewardRs})`);
-      this.addPopup(`MISSION DONE! +₹${m.rewardRs}`, '#4ade80', this.player.x, 2.7, this.player.z);
+      this.addMemory(`Chapter ${m.level} Poora: ${m.title} (+₹${m.rewardRs})`);
+      this.addPopup(`CHAPTER DONE! +₹${m.rewardRs}`, '#4ade80', this.player.x, 2.7, this.player.z);
       const nextM = STORY_MISSIONS[this.state.currentMissionIdx];
       if (nextM) {
-        this.showToast(`Mission L${m.level} Done! Next L${nextM.level}: ${nextM.title}`, 'good');
+        this.showToast(`Chapter ${m.level} Done! Next: ${nextM.title}`, 'good');
         this.setWaypoint(nextM.waypoint.x, nextM.waypoint.z, nextM.waypoint.label, true);
+        this.triggerStoryCutIn(nextM.level, nextM.title, nextM.story);
       } else {
-        this.showToast('Sabhi 10 Story Missions poore! Ab poori zindagi free play enjoy karo!', 'good');
+        this.showToast('Sabhi 12 Story Chapters poore! Aap Khalilpura ke Asli Hero ho!', 'good');
         this.clearWaypoint();
       }
       this.persist();
@@ -422,7 +477,7 @@ export class GameEngine {
     this.emitHud();
   }
 
-  public teleportTo(x: number, z: number, label: string): void {
+  public teleportTo(x: number, z: number, label: string, lookYaw?: number): void {
     if (this.player.activeVehicle) {
       this.player.activeVehicle.x = x;
       this.player.activeVehicle.z = z;
@@ -430,6 +485,11 @@ export class GameEngine {
     }
     this.player.x = x;
     this.player.z = z;
+    if (typeof lookYaw === 'number') {
+      this.player.yaw = lookYaw;
+      this.player.camYaw = lookYaw + Math.PI;
+    }
+    this.player.camPitch = 0.09;
     this.shopMode = null;
     this.clearWaypoint();
     this.showToast(`Pahunch gaye: ${label}`, 'good');
@@ -440,11 +500,65 @@ export class GameEngine {
   public orbitCamera(deltaYaw: number, deltaPitch: number): void {
     this.player.markManualCamera();
     this.player.camYaw -= deltaYaw;
-    this.player.camPitch = THREE.MathUtils.clamp(this.player.camPitch + deltaPitch, 0.14, 1.05);
+    this.player.camPitch = THREE.MathUtils.clamp(this.player.camPitch + deltaPitch, -0.05, 0.34);
   }
 
-  public zoomCamera(delta: number): void {
-    this.player.camDist = THREE.MathUtils.clamp(this.player.camDist + delta, 5.0, 24);
+  public setBlocking(active: boolean): void {
+    this.player.blocking = active && !this.player.activeVehicle && !this.busyAction;
+  }
+
+  public quickHeal(): void {
+    this.audio.unlock();
+    if (this.state.stats.health >= 99) {
+      this.showToast('Aap poori tarah fit ho!', 'info');
+      return;
+    }
+    if (this.state.inventory.litti > 0) {
+      this.state.inventory.litti--;
+      this.state.stats.health = Math.min(100, this.state.stats.health + 45);
+      this.state.stats.stamina = Math.min(100, this.state.stats.stamina + 40);
+      this.state.stats.hunger = Math.min(100, this.state.stats.hunger + 22);
+      this.audio.playActionPop();
+      this.addPopup('+45 HP (LITTI)', '#4ade80', this.player.x, 2.3, this.player.z);
+      this.showToast('Litti khayi! +45 HP aur full josh!', 'good');
+    } else if (this.state.inventory.sattu > 0) {
+      this.state.inventory.sattu--;
+      this.state.stats.health = Math.min(100, this.state.stats.health + 38);
+      this.state.stats.stamina = 100;
+      this.state.stats.thirst = Math.min(100, this.state.stats.thirst + 28);
+      this.audio.playActionPop();
+      this.addPopup('+38 HP (SATTU)', '#4ade80', this.player.x, 2.3, this.player.z);
+      this.showToast('Thanda Sattu piya! +38 HP & Full Stamina!', 'good');
+    } else if (this.state.rupees >= 25) {
+      this.state.rupees -= 25;
+      this.state.stats.health = Math.min(100, this.state.stats.health + 40);
+      this.state.stats.stamina = 100;
+      this.audio.playCoin();
+      this.addPopup('+40 HP (₹25)', '#4ade80', this.player.x, 2.3, this.player.z);
+      this.showToast('Chai-Dawai li (-₹25)! +40 HP!', 'good');
+    } else {
+      this.showToast('Heal ke liye Litti/Sattu ya ₹25 chahiye!', 'warn');
+    }
+    this.emitHud();
+  }
+
+  private handleBadmashDefeat(hit: { name: string; x: number; z: number; isBoss?: boolean }): void {
+    const reward = hit.isBoss ? 500 : 85 + Math.floor(Math.random() * 45);
+    this.state.rupees += reward;
+    this.state.badmashDefeated++;
+    this.state.karma += hit.isBoss ? 60 : 18;
+    this.gainXp(hit.isBoss ? 180 : 45);
+    this.audio.playCoin();
+    this.spawnImpactBurst(hit.x, 1.3, hit.z, hit.isBoss ? 0xfacc15 : 0x4ade80, 12);
+    this.addPopup(`+₹${reward} ${hit.isBoss ? 'BOSS KO!' : 'VICTORY!'}`, hit.isBoss ? '#facc15' : '#4ade80', hit.x, 3.0, hit.z);
+    this.showToast(
+      hit.isBoss ? `KAMAAL! ${hit.name} haar gaya! Khalilpura Hero +₹${reward}!` : `${hit.name} bhag gaya! Inam +₹${reward}`,
+      'good',
+    );
+    if (hit.isBoss) {
+      this.checkMissionEvent('defeat_boss');
+    }
+    this.checkMissionEvent('defeat_badmash');
   }
 
   public triggerJump(): void {
@@ -461,10 +575,11 @@ export class GameEngine {
       return;
     }
     if (this.state.stats.stamina < 8) {
-      this.showToast('Thak gaye! Thoda aaram karo ya Chai/Sattu piyo.', 'warn');
+      this.showToast('Thak gaye! Thoda aaram karo ya Quick Heal / Sattu lo.', 'warn');
       return;
     }
 
+    this.player.blocking = false;
     this.state.stats.stamina = Math.max(0, this.state.stats.stamina - (kind === 'danda' ? 12 : 7));
     this.combatCooldown = kind === 'danda' ? 0.42 : 0.28;
     this.player.startAttack(kind);
@@ -480,13 +595,14 @@ export class GameEngine {
       this.player.camShake = 0.25;
       this.state.stats.happiness += 5;
       this.gainXp(8);
+      this.spawnImpactBurst(-36, 1.8, -60, 0xfbbf24, 6);
       this.addPopup('TRAINING +8 XP', '#ffd166', -36, 2.5, -60);
       this.haptic();
       this.emitHud();
       return;
     }
 
-    // Check Badmash Fighters
+    // Check Badmash & Boss Fighters
     const range = kind === 'danda' ? 3.8 : 2.6;
     const damage = kind === 'danda' ? 32 : 18;
     const knock = kind === 'danda' ? 2.4 : 1.3;
@@ -494,32 +610,25 @@ export class GameEngine {
     if (res.hit) {
       if (kind === 'danda') this.audio.playDandaHit();
       else this.audio.playPunchHit();
-      this.hitStopTimer = 0.045; // snappy punch hit-stop!
+      this.hitStopTimer = 0.045;
       this.player.camShake = kind === 'danda' ? 0.65 : 0.42;
       this.impactRingLife = 1.0;
       this.village.impactRing.position.set(res.hit.x, 0.2, res.hit.z);
+      this.spawnImpactBurst(res.hit.x, 1.25, res.hit.z, kind === 'danda' ? 0xfbbf24 : 0xfb7185, 8);
       this.haptic();
       this.addPopup(`-${damage} ${kind === 'danda' ? 'DANDA!' : 'MUKKA!'}`, '#ff6b6b', res.hit.x, 2.4, res.hit.z);
 
       if (res.defeated) {
-        const reward = 75 + Math.floor(Math.random() * 45);
-        this.state.rupees += reward;
-        this.state.badmashDefeated++;
-        this.state.karma += 18;
-        this.gainXp(45);
-        this.audio.playCoin();
-        this.addPopup(`+₹${reward} VICTORY!`, '#4ade80', res.hit.x, 3.0, res.hit.z);
-        this.showToast(`${res.hit.name} bhag gaya! Inam +₹${reward}`, 'good');
-        this.checkMissionEvent('defeat_badmash');
+        this.handleBadmashDefeat(res.hit);
       }
       this.emitHud();
       return;
     }
 
-    // Gentle funny reaction if swinging near peaceful villager
-    const vill = this.npcs.getNearestNPC(this.player.x, this.player.z, 3.0);
+    // Villager dodge & panic reaction if swinging near peaceful villager!
+    const vill = this.npcs.dodgeNPCNear(this.player.x, this.player.z, 3.2);
     if (vill) {
-      this.showToast(`${vill.name.split(' ')[0]}: "Arre bhai! Hamein kyun maar rahe ho, Badmash mod par hain!"`, 'funny');
+      this.showToast(`${vill.name.split(' ')[0]}: "Arre bachao! Hamein kyun maar rahe ho, Badmash mod par hain!"`, 'funny');
     }
     this.emitHud();
   }
@@ -564,13 +673,13 @@ export class GameEngine {
     }
     const v = this.findNearestVehicle(5.0);
     if (!v) {
-      // Quick-toggle Hero Cycle if no vehicle right next to player
       const cyc = this.world.vehicles.find((x) => x.kind === 'cycle');
       if (cyc && this.state.hasBicycle) {
         cyc.x = this.player.x;
         cyc.z = this.player.z;
         cyc.yaw = this.player.yaw;
         this.player.activeVehicle = cyc;
+        this.player.blocking = false;
         this.audio.playCycleBell();
         this.showToast('Hero Cycle par sawar! Tring-Tring!', 'good');
         this.checkMissionEvent('drive_vehicle');
@@ -581,6 +690,7 @@ export class GameEngine {
       return;
     }
     this.player.activeVehicle = v;
+    this.player.blocking = false;
     this.player.x = v.x;
     this.player.z = v.z;
     this.audio.playHorn(v.kind);
@@ -593,14 +703,32 @@ export class GameEngine {
   public ringBell(): void {
     this.audio.unlock();
     if (this.player.activeVehicle) {
-      this.audio.playHorn(this.player.activeVehicle.kind);
+      const v = this.player.activeVehicle;
+      this.audio.playHorn(v.kind);
+      const moved = this.npcs.scatterNPCsOnHorn(v.x, v.z, 10.5);
+      // Scatter nearby dogs too!
+      for (const dog of this.world.dogs) {
+        const dx = dog.x - v.x;
+        const dz = dog.z - v.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 9.5 && d > 0.1) {
+          dog.targetX = dog.x + (dx / d) * 8;
+          dog.targetZ = dog.z + (dz / d) * 8;
+          dog.waitTimer = 0;
+        }
+      }
       this.showToast(
-        this.player.activeVehicle.kind === 'cycle' ? 'Tring-Tring!' : `${this.player.activeVehicle.name} Horn! Peep-Peep!`,
+        moved > 0
+          ? `${v.name} Horn! ${moved} log raaste se hat gaye!`
+          : v.kind === 'cycle'
+            ? 'Tring-Tring! Rasta khali karo!'
+            : `${v.name} Horn! Peep-Peep!`,
         'funny',
       );
     } else {
       this.audio.playCycleBell();
-      this.showToast('Tring-Tring! Hato bhai!', 'funny');
+      const moved = this.npcs.scatterNPCsOnHorn(this.player.x, this.player.z, 6.5);
+      this.showToast(moved > 0 ? `Tring-Tring! ${moved} log side ho gaye!` : 'Tring-Tring! Hato bhai!', 'funny');
     }
   }
 
@@ -1044,6 +1172,7 @@ export class GameEngine {
         this.state.stats.energy -= 12;
         this.clampStats();
         this.showToast(`${plot.label} jut gaya! Ab Beej bowo.`, 'good');
+        this.checkMissionEvent('farm_plow');
         this.persist();
       });
     } else if (plot.stage === 'plowed') {
@@ -1057,6 +1186,7 @@ export class GameEngine {
         plot.growth = Math.min(1, plot.growth + 0.35);
         plot.stage = plot.growth >= 1 ? 'ready' : 'growing';
         this.showToast(`${plot.label} mein paani diya!`, 'good');
+        this.checkMissionEvent('farm_water');
         this.persist();
       });
     } else if (plot.stage === 'ready') {
@@ -1097,6 +1227,7 @@ export class GameEngine {
     this.pendingFarmPlotId = null;
     this.audio.playActionPop();
     this.showToast(`${meta.label} bo diya!`, 'good');
+    this.checkMissionEvent('farm_sow');
     this.persist();
     this.emitHud();
   }
@@ -1239,7 +1370,10 @@ export class GameEngine {
       const a = this.elapsed * 0.14;
       this.camera.position.set(Math.cos(a) * 44, 17, Math.sin(a) * 44);
       this.camera.lookAt(8, 3, -6);
-      this.npcs.update(dt, this.elapsed, this.state.timeOfDay, this.state.weather, 0, 0, this.camera.position.x, this.camera.position.z);
+      this.npcs.update(
+        dt, this.elapsed, this.state.timeOfDay, this.state.weather,
+        0, 0, this.camera.position.x, this.camera.position.z, this.world.collidersBox,
+      );
       this.weatherSys.update(
         dt, this.elapsed, this.state.timeOfDay, this.state.weather, 0, 0, this.scene,
         this.sunLight, this.hemiLight, this.skyUniforms, this.village.waterUniforms,
@@ -1259,6 +1393,27 @@ export class GameEngine {
 
     if (!this.paused) {
       this.combatCooldown = Math.max(0, this.combatCooldown - dt);
+      this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
+      this.bumpCooldown = Math.max(0, this.bumpCooldown - dt);
+      if (this.storyCutIn) {
+        this.storyCutIn.timer -= Math.min(rawDt, 0.25);
+        if (this.storyCutIn.timer <= 0) this.storyCutIn = null;
+      }
+
+      // Animate pooled 3D dust / spark impact particles
+      for (const p of this.dustParticles) {
+        if (p.life <= 0) continue;
+        p.life -= dt;
+        if (p.life <= 0) {
+          p.mesh.visible = false;
+          continue;
+        }
+        p.vy -= 9.5 * dt;
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y = Math.max(0.08, p.mesh.position.y + p.vy * dt);
+        p.mesh.position.z += p.vz * dt;
+        (p.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, p.life * 2.1);
+      }
 
       if (this.busyAction) {
         this.busyAction.timer += dt;
@@ -1376,11 +1531,37 @@ export class GameEngine {
         this.village.waypointMarker.rotation.y += dt * 1.4;
       }
 
-      // Player physics + surface-aware footsteps + engine audio
+      // Player physics + solid object/NPC/vehicle collisions + surface-aware footsteps + soft engine audio
       const stage = getLifeStage(this.state.ageYears);
       this.player.update(
         dt, this.elapsed, this.inputX, this.inputY, this.sprinting, stage,
         this.world, this.camera, inHome, this.state.doorOpen, this.village.vehicleMeshes,
+        (kind, name, heavy, bx, bz) => {
+          if (kind === 'badmash') {
+            this.audio.playBump(true);
+            this.impactRingLife = 0.9;
+            this.village.impactRing.position.set(bx, 0.2, bz);
+            this.spawnImpactBurst(bx, 1.1, bz, 0xf97316, 10);
+            const ram = this.npcs.damageBadmashByName(name, this.player.x, this.player.z, 28, 1.8);
+            this.addPopup('-28 TAKKAR!', '#fb923c', bx, 2.5, bz);
+            this.haptic();
+            if (ram.defeated && ram.hit) this.handleBadmashDefeat(ram.hit);
+            return;
+          }
+          if (this.bumpCooldown <= 0) {
+            this.bumpCooldown = 0.55;
+            this.audio.playBump(heavy);
+            this.spawnImpactBurst(bx, 0.7, bz, kind === 'wall' ? 0xd6bfa2 : 0xfef08a, heavy ? 7 : 4);
+            if (kind === 'wall') {
+              this.impactRingLife = 0.7;
+              this.village.impactRing.position.set(bx, 0.25, bz);
+              this.addPopup('THUD!', '#fdba74', bx, 1.9, bz);
+            } else if (kind === 'npc') {
+              this.npcs.dodgeNPCNear(this.player.x, this.player.z, 2.8);
+              this.showToast(`${name.split(' ')[0]}: "Arre dekh ke chalo bhai!"`, 'funny');
+            }
+          }
+        },
       );
 
       this.currentSurface = this.world.getSurfaceAt(this.player.x, this.player.z, this.state.weather === 'barish');
@@ -1409,12 +1590,52 @@ export class GameEngine {
       this.npcs.update(
         dt, this.elapsed, this.state.timeOfDay, this.state.weather,
         this.player.x, this.player.z, this.camera.position.x, this.camera.position.z,
-        (dmg, name) => {
-          this.state.stats.health = Math.max(10, this.state.stats.health - dmg);
-          this.player.camShake = 0.5;
-          this.audio.playPunchHit();
-          this.addPopup(`-${dmg}`, '#ef4444', this.player.x, 2.3, this.player.z);
-          this.showToast(`${name} ne mara! Mukka/Danda se jawab do!`, 'warn');
+        this.world.collidersBox,
+        (dmg, name, dirX, dirZ) => {
+          if (this.player.blocking) {
+            const chip = Math.max(2, Math.round(dmg * 0.3));
+            this.state.stats.health = Math.max(1, this.state.stats.health - chip);
+            this.player.applyKnockback(dirX, dirZ, 2.4);
+            this.player.camShake = 0.22;
+            this.audio.playBlock();
+            this.spawnImpactBurst(this.player.x, 1.3, this.player.z, 0x38bdf8, 6);
+            this.addPopup(`BLOCKED! -${chip}`, '#38bdf8', this.player.x, 2.35, this.player.z);
+            this.showToast(`Badhiya Bachao! ${name} ka waar rok liya!`, 'good');
+          } else {
+            this.state.stats.health = Math.max(0, this.state.stats.health - dmg);
+            this.damageFlash = 1.0;
+            this.player.applyKnockback(dirX, dirZ, 5.8);
+            this.player.camShake = 0.58;
+            this.audio.playPunchHit();
+            this.spawnImpactBurst(this.player.x, 1.25, this.player.z, 0xef4444, 8);
+            this.addPopup(`-${dmg}`, '#ef4444', this.player.x, 2.35, this.player.z);
+            this.showToast(`${name} ne maara! Block (Shield) ya Danda se jawab do!`, 'warn');
+            this.haptic();
+
+            // Knockout Recovery at Apna Ghar Charpai!
+            if (this.state.stats.health <= 0) {
+              const fee = Math.min(30, this.state.rupees);
+              this.state.rupees -= fee;
+              this.state.stats.health = 72;
+              this.state.stats.stamina = 100;
+              this.player.activeVehicle = null;
+              this.player.x = PLAYER_HOME_POS.x - 1.2;
+              this.player.z = PLAYER_HOME_POS.z + 2.0;
+              this.player.yaw = 0;
+              this.player.camYaw = Math.PI;
+              this.player.knockX = 0;
+              this.player.knockZ = 0;
+              this.state.doorOpen = true;
+              this.addPopup('BEHOSH! GHAR LAYE', '#facc15', this.player.x, 2.6, this.player.z);
+              this.showToast(`Aap behosh ho gaye! Gaon walon ne Ghar Charpai par pahunchaya${fee > 0 ? ` (-₹${fee} dawai)` : ''}.`, 'warn');
+              this.persist();
+            }
+          }
+        },
+        (name, text) => {
+          if (!this.toast) {
+            this.showToast(`${name}: "${text}"`, 'warn');
+          }
         },
       );
       this.weatherSys.update(
@@ -1533,7 +1754,12 @@ export class GameEngine {
       inventory: { ...this.state.inventory },
       nearbyInteract,
       nearbyNpc,
-      nearbyBadmash: this.npcs.getNearestBadmash(this.player.x, this.player.z, 10),
+      nearbyBadmash: this.npcs.getNearestBadmash(this.player.x, this.player.z, 13),
+      damageFlash: this.damageFlash,
+      blocking: this.player.blocking,
+      storyCutIn: this.storyCutIn
+        ? { level: this.storyCutIn.level, title: this.storyCutIn.title, story: this.storyCutIn.story }
+        : null,
       busyAction: this.busyAction
         ? { label: this.busyAction.label, progress: Math.min(1, this.busyAction.timer / this.busyAction.duration) }
         : null,

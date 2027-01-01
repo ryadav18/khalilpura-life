@@ -13,14 +13,17 @@ export class PlayerController {
   public vy = 0;
   public yaw = Math.PI;
   public camYaw = Math.PI;
-  public camPitch = 0.34;
-  public camDist = 11.2;
+  public camPitch = 0.09; // Eye/shoulder level behind player — never high bird's-eye!
+  public camDist = 4.65;
   public onGround = true;
   public isMoving = false;
   public isBusy = false;
   public activeVehicle: VehicleDef | null = null;
   public dandaEquipped = false;
   public talking = false;
+  public blocking = false;
+  public knockX = 0;
+  public knockZ = 0;
 
   // Combat & camera feel
   private attackKind: 'none' | 'punch' | 'danda' = 'none';
@@ -95,6 +98,11 @@ export class PlayerController {
     if (kind === 'danda') this.dandaEquipped = true;
   }
 
+  public applyKnockback(dx: number, dz: number, strength = 6.5): void {
+    this.knockX += dx * strength;
+    this.knockZ += dz * strength;
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -107,6 +115,7 @@ export class PlayerController {
     inInterior: boolean,
     doorOpen: boolean,
     vehicleMeshes: Map<string, THREE.Group>,
+    onBump?: (kind: 'wall' | 'npc' | 'badmash' | 'animal' | 'vehicle', name: string, heavy: boolean, bx: number, bz: number) => void,
   ): void {
     this.applyStage(stage);
     this.manualCamCooldown = Math.max(0, this.manualCamCooldown - dt);
@@ -118,18 +127,26 @@ export class PlayerController {
 
     let speedNorm = 0;
 
+    // Apply decaying knockback recoil
+    if (Math.hypot(this.knockX, this.knockZ) > 0.15 && !this.activeVehicle) {
+      const kRes = this.resolveCollisions(this.x + this.knockX * dt, this.z + this.knockZ * dt, world, doorOpen, this.radius);
+      this.x = kRes.x;
+      this.z = kRes.z;
+      this.knockX *= Math.max(0, 1 - dt * 8.5);
+      this.knockZ *= Math.max(0, 1 - dt * 8.5);
+    }
+
     if (this.activeVehicle && !this.isBusy) {
-      // VEHICLE DRIVING PHYSICS (acceleration, coasting drag, braking, lean-into-turns!)
       const v = this.activeVehicle;
       const throttle = Math.abs(inputY) > 0.06 ? inputY : 0;
       const steer = Math.abs(inputX) > 0.06 ? inputX : 0;
+      const braking = throttle < -0.1 && v.speed > 0.6;
 
       if (throttle > 0) {
         v.speed += v.accel * throttle * dt;
       } else if (throttle < 0) {
-        v.speed += (v.speed > 0.5 ? v.accel * 1.9 : v.accel * 0.6) * throttle * dt;
+        v.speed += (v.speed > 0.5 ? v.accel * 2.1 : v.accel * 0.6) * throttle * dt;
       } else {
-        // Rolling resistance drag
         v.speed *= Math.max(0, 1 - dt * 2.4);
         if (Math.abs(v.speed) < 0.08) v.speed = 0;
       }
@@ -142,45 +159,80 @@ export class PlayerController {
 
       const vx = Math.sin(v.yaw) * v.speed * dt;
       const vz = Math.cos(v.yaw) * v.speed * dt;
-      const next = this.resolveCollisions(v.x + vx, v.z + vz, world, doorOpen, v.kind === 'tractor' ? 1.25 : 0.85);
-      if (Math.hypot(next.x - (v.x + vx), next.z - (v.z + vz)) > 0.04) {
-        v.speed *= 0.35; // gentle bump slow-down
+      const vRad = v.kind === 'tractor' ? 1.28 : v.kind === 'auto' ? 0.98 : 0.72;
+      const rawX = v.x + vx;
+      const rawZ = v.z + vz;
+      const next = this.resolveCollisions(rawX, rawZ, world, doorOpen, vRad);
+      if (Math.hypot(next.x - rawX, next.z - rawZ) > 0.04 && Math.abs(v.speed) > 2.2) {
+        const heavy = Math.abs(v.speed) > 9.0;
+        this.camShake = Math.max(this.camShake, heavy ? 0.55 : 0.25);
+        onBump?.('wall', 'Deewar', heavy, next.x, next.z);
+        v.speed = -v.speed * 0.25; // Solid bounce rebound!
       }
       v.x = next.x;
       v.z = next.z;
+
+      // Solid vehicle ↔ Badmash / Villagers / Cows / Dogs collisions!
+      if (Math.abs(v.speed) > 1.0) {
+        for (const bm of world.badmashSeeds) {
+          if (bm.defeated) continue;
+          const dx = bm.x - v.x;
+          const dz = bm.z - v.z;
+          const d = Math.hypot(dx, dz);
+          if (d < vRad + 0.65 && d > 0.01) {
+            bm.x += (dx / d) * (vRad + 0.72 - d + 0.9);
+            bm.z += (dz / d) * (vRad + 0.72 - d + 0.9);
+            onBump?.('badmash', bm.name, true, bm.x, bm.z);
+            v.speed *= 0.65;
+          }
+        }
+        for (const n of world.npcSeeds) {
+          const dx = n.x - v.x;
+          const dz = n.z - v.z;
+          const d = Math.hypot(dx, dz);
+          if (d < vRad + 0.52 && d > 0.01) {
+            n.x += (dx / d) * (vRad + 0.6 - d + 0.35);
+            n.z += (dz / d) * (vRad + 0.6 - d + 0.35);
+            if (Math.abs(v.speed) > 4.0) {
+              onBump?.('npc', n.name, false, n.x, n.z);
+              v.speed *= 0.55;
+            }
+          }
+        }
+      }
+
       this.x = v.x;
       this.z = v.z;
       this.yaw = v.yaw;
       speedNorm = Math.abs(v.speed) / v.maxSpeed;
       this.isMoving = Math.abs(v.speed) > 0.3;
 
-      // Update vehicle 3D transform + lean + suspension bump + wheel spin!
       const vm = vehicleMeshes.get(v.id);
       if (vm) {
         const onRoad = world.isOnRoad(v.x, v.z);
-        const bump = this.isMoving ? Math.sin(elapsed * 22) * (onRoad === 'pakki' ? 0.01 : onRoad === 'gali' ? 0.032 : 0.048) * speedNorm : 0;
+        const bump = this.isMoving ? Math.sin(elapsed * 22) * (onRoad === 'pakki' ? 0.008 : onRoad === 'gali' ? 0.028 : 0.044) * speedNorm : 0;
         vm.position.set(v.x, bump, v.z);
         vm.rotation.y = v.yaw;
-        // Lean cycle & motorcycle cleanly into turns!
-        const leanTarget = v.kind === 'cycle' || v.kind === 'bike' ? -steer * 0.22 * speedNorm : 0;
+        const leanTarget = v.kind === 'cycle' || v.kind === 'bike' ? -steer * 0.24 * speedNorm : 0;
         vm.rotation.z = THREE.MathUtils.lerp(vm.rotation.z, leanTarget, Math.min(1, dt * 8));
         vm.children.forEach((ch) => {
           if (ch.name === 'wheel_f' || ch.name === 'wheel_r') {
             ch.rotation.x += v.speed * dt * 2.2;
+          } else if (ch.name === 'brake_light') {
+            const mat = (ch as THREE.Mesh).material as THREE.MeshStandardMaterial;
+            mat.emissiveIntensity = braking ? 2.4 : 0.45;
           }
         });
       }
 
-      // Smooth chase camera follows vehicle!
       if (this.manualCamCooldown <= 0 && Math.abs(v.speed) > 0.8) {
         const desiredCam = v.yaw + Math.PI;
         let diff = desiredCam - this.camYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.camYaw += diff * Math.min(1, dt * 3.8);
+        this.camYaw += diff * Math.min(1, dt * 4.2);
       }
 
-      // Seated driver pose
       this.rig.bodyGroup.position.y = v.kind === 'tractor' ? 1.55 : v.kind === 'auto' ? 1.05 : 1.08;
       this.rig.bodyGroup.rotation.x = v.kind === 'bike' ? 0.25 : 0.08;
       this.rig.legLPivot.rotation.x = -1.1;
@@ -205,7 +257,7 @@ export class PlayerController {
         const dirX = moveX / norm;
         const dirZ = moveZ / norm;
 
-        const baseSpeed = sprinting || mag > 0.88 ? 8.3 : 5.1;
+        const baseSpeed = this.blocking ? 2.4 : sprinting || mag > 0.88 ? 8.1 : 5.0;
         const spd = baseSpeed * meta.speedMult * Math.min(1, mag);
 
         const resolved = this.resolveCollisions(this.x + dirX * spd * dt, this.z + dirZ * spd * dt, world, doorOpen, this.radius);
@@ -218,14 +270,73 @@ export class PlayerController {
         while (diff < -Math.PI) diff += Math.PI * 2;
         this.yaw += diff * Math.min(1, dt * 13);
 
-        // Auto chase camera follows gently behind player when running forward!
         if (this.manualCamCooldown <= 0 && Math.abs(inputX) > 0.25 && inputY > 0.15) {
           this.camYaw -= inputX * dt * 1.45;
         }
         this.animPhase += dt * spd * 1.95;
       }
 
-      // Gravity & jump
+      // Solid On-Foot Player ↔ Villagers, Badmash, Parked Vehicles, Cows & Dogs!
+      for (const n of world.npcSeeds) {
+        const dx = this.x - n.x;
+        const dz = this.z - n.z;
+        const minD = this.radius + 0.38;
+        const d = Math.hypot(dx, dz);
+        if (d < minD && d > 0.001) {
+          const push = (minD - d) * 0.55;
+          this.x += (dx / d) * push;
+          this.z += (dz / d) * push;
+          n.x -= (dx / d) * push * 0.8;
+          n.z -= (dz / d) * push * 0.8;
+          if (this.isMoving && sprinting) onBump?.('npc', n.name, false, n.x, n.z);
+        }
+      }
+      for (const bm of world.badmashSeeds) {
+        if (bm.defeated) continue;
+        const dx = this.x - bm.x;
+        const dz = this.z - bm.z;
+        const minD = this.radius + (bm.isBoss ? 0.55 : 0.42);
+        const d = Math.hypot(dx, dz);
+        if (d < minD && d > 0.001) {
+          const push = (minD - d) * 0.55;
+          this.x += (dx / d) * push;
+          this.z += (dz / d) * push;
+          bm.x -= (dx / d) * push * 0.5;
+          bm.z -= (dz / d) * push * 0.5;
+        }
+      }
+      for (const v of world.vehicles) {
+        const vr = v.kind === 'tractor' ? 1.35 : v.kind === 'auto' ? 1.05 : 0.65;
+        const dx = this.x - v.x;
+        const dz = this.z - v.z;
+        const minD = this.radius + vr;
+        const d = Math.hypot(dx, dz);
+        if (d < minD && d > 0.001) {
+          this.x = v.x + (dx / d) * minD;
+          this.z = v.z + (dz / d) * minD;
+        }
+      }
+      for (const c of world.cows) {
+        const dx = this.x - c.x;
+        const dz = this.z - c.z;
+        const minD = this.radius + 0.92;
+        const d = Math.hypot(dx, dz);
+        if (d < minD && d > 0.001) {
+          this.x = c.x + (dx / d) * minD;
+          this.z = c.z + (dz / d) * minD;
+        }
+      }
+      for (const dog of world.dogs) {
+        const dx = this.x - dog.x;
+        const dz = this.z - dog.z;
+        const minD = this.radius + 0.42;
+        const d = Math.hypot(dx, dz);
+        if (d < minD && d > 0.001) {
+          dog.x = this.x - (dx / d) * minD;
+          dog.z = this.z - (dz / d) * minD;
+        }
+      }
+
       if (!this.onGround) {
         this.vy -= 18 * dt;
         this.y += this.vy * dt;
@@ -236,7 +347,6 @@ export class PlayerController {
         }
       }
 
-      // Sculpted Humonoid Walk + Combat Animations!
       const sw = this.isMoving ? Math.sin(this.animPhase) * 0.62 : 0;
       const bob = this.isMoving ? Math.abs(Math.sin(this.animPhase)) * 0.06 : Math.sin(elapsed * 2.5) * 0.012;
       const hunch = stage === 'budhapa' ? 0.14 : 0;
@@ -252,7 +362,13 @@ export class PlayerController {
       this.rig.dandaMesh.visible = this.dandaEquipped;
       this.rig.caneMesh.visible = stage === 'budhapa' && !this.dandaEquipped;
 
-      if (this.attackTimer > 0) {
+      if (this.blocking) {
+        // Crossed arms / guard block stance!
+        this.rig.armLPivot.rotation.x = -1.65;
+        this.rig.armRPivot.rotation.x = -1.65;
+        this.rig.armLPivot.rotation.z = -0.35;
+        this.rig.armRPivot.rotation.z = 0.35;
+      } else if (this.attackTimer > 0) {
         this.attackTimer -= dt;
         const p = 1 - Math.max(0, this.attackTimer / this.attackDuration);
         const snap = Math.sin(p * Math.PI);
@@ -267,13 +383,13 @@ export class PlayerController {
             this.rig.armLPivot.rotation.x = -0.35;
           }
         } else {
-          // Wide Bamboo Danda sweep!
           this.rig.bodyGroup.rotation.y = (p - 0.5) * 1.4;
           this.rig.armRPivot.rotation.x = -1.35;
           this.rig.armRPivot.rotation.z = -(p - 0.5) * 1.9;
         }
       } else {
         this.attackKind = 'none';
+        this.rig.armLPivot.rotation.z = 0;
         this.rig.armRPivot.rotation.z = 0;
         this.rig.armLPivot.rotation.x = stage === 'budhapa' && !this.dandaEquipped ? -0.3 : -sw * 0.85;
         this.rig.armRPivot.rotation.x = this.dandaEquipped ? -0.52 : sw * 0.85;
@@ -286,25 +402,46 @@ export class PlayerController {
     this.group.position.set(this.x, this.y, this.z);
     this.group.rotation.y = this.yaw;
 
-    // Smart dynamic FOV kick when speeding on motorcycle/auto/tractor!
-    const targetFov = this.activeVehicle ? 58 + speedNorm * 10 : inInterior ? 54 : 58;
+    // Slight dynamic FOV kick when speeding
+    const targetFov = this.activeVehicle ? 60 + speedNorm * 10 : inInterior ? 56 : 60;
     if (Math.abs(camera.fov - targetFov) > 0.1) {
       camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6));
       camera.updateProjectionMatrix();
     }
 
-    // Dynamic chase camera distance & interior cutaway elevation
-    const useDist = inInterior ? 9.0 : this.activeVehicle ? this.camDist + 2.4 : this.camDist;
-    const usePitch = inInterior ? 0.68 : this.camPitch;
-    const targetLook = new THREE.Vector3(this.x, this.y + (this.activeVehicle ? 1.8 : 1.48), this.z);
-    const shakeX = (Math.random() - 0.5) * this.camShake * 0.55;
-    const shakeY = (Math.random() - 0.5) * this.camShake * 0.45;
+    // CLOSE SHOULDER / PLAYER-HEIGHT CAMERA (no high overhead angle!)
+    const useDist = inInterior ? 3.8 : this.activeVehicle ? 5.8 : this.camDist;
+    const usePitch = inInterior ? 0.18 : THREE.MathUtils.clamp(this.camPitch, -0.05, 0.34);
+    const targetLook = new THREE.Vector3(this.x, this.y + (this.activeVehicle ? 1.55 : 1.42), this.z);
 
-    const camX = targetLook.x + Math.sin(this.camYaw) * Math.cos(usePitch) * useDist + shakeX;
-    const camY = Math.max(1.25, targetLook.y + Math.sin(usePitch) * useDist + shakeY);
-    const camZ = targetLook.z + Math.cos(this.camYaw) * Math.cos(usePitch) * useDist;
+    // Wall-occlusion guard: pull camera closer if brick wall sits between camera & player!
+    let safeDist = useDist;
+    const dirCamX = Math.sin(this.camYaw) * Math.cos(usePitch);
+    const dirCamZ = Math.cos(this.camYaw) * Math.cos(usePitch);
+    for (let step = 0.8; step <= useDist; step += 0.6) {
+      const tx = targetLook.x + dirCamX * step;
+      const tz = targetLook.z + dirCamZ * step;
+      let hit = false;
+      for (const b of world.collidersBox) {
+        if (b.height < 1.8 || (b.kind === 'door' && doorOpen)) continue;
+        if (tx > b.minX - 0.15 && tx < b.maxX + 0.15 && tz > b.minZ - 0.15 && tz < b.maxZ + 0.15) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) {
+        safeDist = Math.max(1.8, step - 0.55);
+        break;
+      }
+    }
 
-    camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 9));
+    const shakeX = (Math.random() - 0.5) * this.camShake * 0.45;
+    const shakeY = (Math.random() - 0.5) * this.camShake * 0.35;
+    const camX = targetLook.x + dirCamX * safeDist + shakeX;
+    const camY = Math.max(1.18, Math.min(3.0, targetLook.y + Math.sin(usePitch) * safeDist + 0.35)) + shakeY;
+    const camZ = targetLook.z + dirCamZ * safeDist;
+
+    camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 11));
     camera.lookAt(targetLook);
   }
 
