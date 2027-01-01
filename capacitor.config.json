@@ -1,0 +1,20 @@
+{
+  "appId": "in.arwal.khalilpura.life",
+  "appName": "Khalilpura Life",
+  "webDir": "dist",
+  "backgroundColor": "#1b120c",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "DARK"
+    },
+    "ScreenOrientation": {
+      "orientation": "landscape"
+    }
+  }
+}
