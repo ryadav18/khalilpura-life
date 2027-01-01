@@ -1,25 +1,41 @@
+import type { GroundSurface, VehicleKind } from './types';
+
 /**
- * Procedural Web Audio synthesizer for Khalilpura ambient soundscape & SFX.
- * Zero external audio downloads needed — works 100% offline inside the Android APK.
+ * Procedural Web Audio & Speech Synthesizer for Khalilpura v2.0.0.
+ * Realistic 5-surface footsteps, vehicle engines, horns, combat foley,
+ * door/window sounds, dog barks, and Hindi/Indian-English talking voice.
  */
 export class VillageAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private windGain: GainNode | null = null;
-  private nightGain: GainNode | null = null;
+  private engOsc: OscillatorNode | null = null;
+  private engSub: OscillatorNode | null = null;
+  private engGain: GainNode | null = null;
+  private engFilter: BiquadFilterNode | null = null;
+  private noiseBuf: AudioBuffer | null = null;
   private muted = false;
+  private speechEnabled = true;
   private unlocked = false;
   private lastBirdTime = 0;
   private lastCricketTime = 0;
   private lastThunderTime = 0;
   private lastStepTime = 0;
+  private footToggle = false;
+  private voices: SpeechSynthesisVoice[] = [];
 
   public setMuted(m: boolean): void {
     this.muted = m;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.45, this.ctx.currentTime, 0.08);
+      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.5, this.ctx.currentTime, 0.08);
     }
+    if (m) this.stopSpeech();
+  }
+
+  public setSpeechEnabled(v: boolean): void {
+    this.speechEnabled = v;
+    if (!v) this.stopSpeech();
   }
 
   public isMuted(): boolean {
@@ -38,26 +54,27 @@ export class VillageAudio {
       if (!AC) return;
       this.ctx = new AC();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.45;
+      this.masterGain.gain.value = this.muted ? 0 : 0.5;
       this.masterGain.connect(this.ctx.destination);
 
-      // Continuous filtered noise bed for rain
-      const noiseBuf = this.createNoiseBuffer(2.5);
+      this.noiseBuf = this.createNoiseBuffer(2.5);
+
+      // Rain bed
       const rainSrc = this.ctx.createBufferSource();
-      rainSrc.buffer = noiseBuf;
+      rainSrc.buffer = this.noiseBuf;
       rainSrc.loop = true;
       const rainFilter = this.ctx.createBiquadFilter();
       rainFilter.type = 'bandpass';
-      rainFilter.frequency.value = 1800;
+      rainFilter.frequency.value = 1750;
       rainFilter.Q.value = 0.55;
       this.rainGain = this.ctx.createGain();
       this.rainGain.gain.value = 0;
       rainSrc.connect(rainFilter).connect(this.rainGain).connect(this.masterGain);
       rainSrc.start();
 
-      // Continuous low wind bed
+      // Wind bed
       const windSrc = this.ctx.createBufferSource();
-      windSrc.buffer = noiseBuf;
+      windSrc.buffer = this.noiseBuf;
       windSrc.loop = true;
       const windFilter = this.ctx.createBiquadFilter();
       windFilter.type = 'lowpass';
@@ -67,9 +84,32 @@ export class VillageAudio {
       windSrc.connect(windFilter).connect(this.windGain).connect(this.masterGain);
       windSrc.start();
 
-      this.nightGain = this.ctx.createGain();
-      this.nightGain.gain.value = 0;
-      this.nightGain.connect(this.masterGain);
+      // Continuous vehicle engine oscillator (silent until driving!)
+      this.engOsc = this.ctx.createOscillator();
+      this.engSub = this.ctx.createOscillator();
+      this.engOsc.type = 'sawtooth';
+      this.engSub.type = 'triangle';
+      this.engOsc.frequency.value = 55;
+      this.engSub.frequency.value = 28;
+      this.engFilter = this.ctx.createBiquadFilter();
+      this.engFilter.type = 'lowpass';
+      this.engFilter.frequency.value = 260;
+      this.engGain = this.ctx.createGain();
+      this.engGain.gain.value = 0;
+      this.engOsc.connect(this.engFilter);
+      this.engSub.connect(this.engFilter);
+      this.engFilter.connect(this.engGain).connect(this.masterGain);
+      this.engOsc.start();
+      this.engSub.start();
+
+      // Load TTS voices for talking dialogues
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const loadVoices = () => {
+          this.voices = window.speechSynthesis.getVoices();
+        };
+        loadVoices();
+        window.speechSynthesis.onvoiceschanged = loadVoices;
+      }
 
       this.unlocked = true;
     } catch {
@@ -91,19 +131,18 @@ export class VillageAudio {
     return buf;
   }
 
-  public updateAmbience(timeOfDay: number, weather: string, nowSec: number): void {
-    if (!this.ctx || !this.rainGain || !this.windGain || this.muted) return;
-    if (this.ctx.state !== 'running') return;
-
+  public updateAmbience(timeOfDay: number, weather: string, nowSec: number, inInterior = false): void {
+    if (!this.ctx || !this.rainGain || !this.windGain || this.muted || this.ctx.state !== 'running') return;
     const isRain = weather === 'barish';
     const isWind = weather === 'aandhi';
     const isDay = timeOfDay >= 6 && timeOfDay < 18.2;
     const isNight = timeOfDay >= 19 || timeOfDay < 5.2;
+    const damp = inInterior ? 0.35 : 1.0;
 
-    this.rainGain.gain.setTargetAtTime(isRain ? 0.28 : 0, this.ctx.currentTime, 0.5);
-    this.windGain.gain.setTargetAtTime(isWind ? 0.22 : isRain ? 0.09 : 0.025, this.ctx.currentTime, 0.5);
+    this.rainGain.gain.setTargetAtTime((isRain ? 0.28 : 0) * damp, this.ctx.currentTime, 0.45);
+    this.windGain.gain.setTargetAtTime((isWind ? 0.22 : isRain ? 0.09 : 0.025) * damp, this.ctx.currentTime, 0.45);
 
-    if (isDay && !isRain && nowSec - this.lastBirdTime > 4 + Math.random() * 6) {
+    if (isDay && !isRain && !inInterior && nowSec - this.lastBirdTime > 4 + Math.random() * 6) {
       this.lastBirdTime = nowSec;
       this.playBirdChirp();
     }
@@ -117,39 +156,339 @@ export class VillageAudio {
     }
   }
 
-  public playFootstep(onBrick: boolean, ridingCycle: boolean): void {
-    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+  public updateEngine(kind: VehicleKind | null, speedRatio: number): void {
+    if (!this.ctx || !this.engOsc || !this.engSub || !this.engGain || !this.engFilter) return;
     const now = this.ctx.currentTime;
-    const minGap = ridingCycle ? 0.38 : 0.28;
-    if (now - this.lastStepTime < minGap) return;
-    this.lastStepTime = now;
+    if (!kind || kind === 'cycle' || this.muted || this.ctx.state !== 'running') {
+      this.engGain.gain.setTargetAtTime(0, now, 0.12);
+      return;
+    }
+    const r = Math.min(1, Math.max(0, Math.abs(speedRatio)));
+    if (kind === 'bike') {
+      this.engOsc.frequency.setTargetAtTime(62 + r * 115, now, 0.06);
+      this.engSub.frequency.setTargetAtTime(31 + r * 57, now, 0.06);
+      this.engFilter.frequency.setTargetAtTime(320 + r * 560, now, 0.08);
+      this.engGain.gain.setTargetAtTime(0.055 + r * 0.085, now, 0.08);
+    } else if (kind === 'auto') {
+      this.engOsc.frequency.setTargetAtTime(75 + r * 92, now, 0.06);
+      this.engSub.frequency.setTargetAtTime(38 + r * 46, now, 0.06);
+      this.engFilter.frequency.setTargetAtTime(420 + r * 480, now, 0.08);
+      this.engGain.gain.setTargetAtTime(0.06 + r * 0.075, now, 0.08);
+    } else {
+      // Heavy diesel Kisan Tractor chug!
+      this.engOsc.frequency.setTargetAtTime(38 + r * 52, now, 0.08);
+      this.engSub.frequency.setTargetAtTime(19 + r * 26, now, 0.08);
+      this.engFilter.frequency.setTargetAtTime(190 + r * 280, now, 0.09);
+      this.engGain.gain.setTargetAtTime(0.095 + r * 0.11, now, 0.09);
+    }
+  }
 
-    if (ridingCycle) {
-      // Soft tire hum tick
-      const osc = this.ctx.createOscillator();
+  /**
+   * Multi-layered realistic surface footsteps for pakki road, brick gali, soil, grass, water puddles & home interior!
+   */
+  public playFootstep(surface: GroundSurface, sprinting = false): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuf || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const gap = sprinting ? 0.24 : 0.34;
+    if (now - this.lastStepTime < gap) return;
+    this.lastStepTime = now;
+    this.footToggle = !this.footToggle;
+    const pitchJit = this.footToggle ? 1.0 : 0.92;
+    const vol = sprinting ? 1.25 : 0.9;
+
+    if (surface === 'water') {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1100 * pitchJit, now);
+      bp.frequency.exponentialRampToValueAtTime(2900, now + 0.11);
+      bp.Q.value = 1.6;
       const g = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(110, now);
-      osc.frequency.exponentialRampToValueAtTime(60, now + 0.06);
-      g.gain.setValueAtTime(0.03, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-      osc.connect(g).connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 0.07);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.16 * vol, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      src.connect(bp).connect(g).connect(this.masterGain);
+      src.start(now, Math.random() * 1.2, 0.17);
       return;
     }
 
+    // Low heel thump
+    const thump = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thump.type = 'sine';
+    const fStart = surface === 'pakki' ? 140 : surface === 'interior' ? 175 : surface === 'gali' ? 128 : 88;
+    thump.frequency.setValueAtTime(fStart * pitchJit, now);
+    thump.frequency.exponentialRampToValueAtTime(38, now + 0.065);
+    tg.gain.setValueAtTime((surface === 'grass' ? 0.055 : 0.085) * vol, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    thump.connect(tg).connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.08);
+
+    // Surface grit / crunch layer
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    if (surface === 'pakki') {
+      f.frequency.value = 2400 * pitchJit;
+      f.Q.value = 2.6;
+    } else if (surface === 'gali') {
+      f.frequency.value = 1480 * pitchJit;
+      f.Q.value = 2.1;
+    } else if (surface === 'interior') {
+      f.frequency.value = 1950 * pitchJit;
+      f.Q.value = 3.2;
+    } else if (surface === 'soil') {
+      f.frequency.value = 820 * pitchJit;
+      f.Q.value = 0.9;
+    } else {
+      f.frequency.value = 1050 * pitchJit;
+      f.Q.value = 0.7;
+    }
+    const ng = this.ctx.createGain();
+    const dur = surface === 'soil' || surface === 'grass' ? 0.11 : 0.055;
+    const peak = surface === 'pakki' || surface === 'gali' ? 0.075 : surface === 'interior' ? 0.065 : 0.095;
+    ng.gain.setValueAtTime(peak * vol, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(f).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 1.6, dur + 0.02);
+
+    // Subtle interior echo tap
+    if (surface === 'interior') {
+      const echo = this.ctx.createOscillator();
+      const eg = this.ctx.createGain();
+      echo.type = 'triangle';
+      echo.frequency.setValueAtTime(220 * pitchJit, now + 0.065);
+      echo.frequency.exponentialRampToValueAtTime(110, now + 0.11);
+      eg.gain.setValueAtTime(0.018 * vol, now + 0.065);
+      eg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      echo.connect(eg).connect(this.masterGain);
+      echo.start(now + 0.065);
+      echo.stop(now + 0.13);
+    }
+  }
+
+  public playHorn(kind: VehicleKind): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (kind === 'cycle') {
+      this.playCycleBell();
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const freqs = kind === 'bike' ? [480, 610] : kind === 'auto' ? [390, 492] : [220, 277];
+    const dur = kind === 'tractor' ? 0.42 : 0.2;
+    for (const freq of freqs) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = kind === 'tractor' ? 'sawtooth' : 'square';
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = kind === 'tractor' ? 850 : 1400;
+      osc.frequency.setValueAtTime(freq, now);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(kind === 'tractor' ? 0.12 : 0.08, now + 0.02);
+      g.gain.setValueAtTime(kind === 'tractor' ? 0.12 : 0.08, now + dur - 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(lp).connect(g).connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+  }
+
+  public playPunchSwing(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuf || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(160, now + 0.12);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    src.connect(bp).connect(g).connect(this.masterGain);
+    src.start(now, Math.random(), 0.14);
+  }
+
+  public playPunchHit(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuf || this.muted) return;
+    const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-    osc.type = onBrick ? 'square' : 'sine';
-    const baseFreq = onBrick ? 145 + Math.random() * 35 : 85 + Math.random() * 25;
-    osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.05);
-    g.gain.setValueAtTime(onBrick ? 0.028 : 0.04, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(155, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
     osc.connect(g).connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.06);
+    osc.stop(now + 0.16);
+  }
+
+  public playDandaSwing(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuf || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(680, now);
+    bp.frequency.exponentialRampToValueAtTime(220, now + 0.18);
+    bp.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.19, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    src.connect(bp).connect(g).connect(this.masterGain);
+    src.start(now, Math.random(), 0.22);
+  }
+
+  public playDandaHit(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Woody bamboo thwack!
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.11);
+    g.gain.setValueAtTime(0.34, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  public playDoorCreak(open: boolean): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(open ? 185 : 275, now);
+    osc.frequency.linearRampToValueAtTime(open ? 290 : 155, now + 0.22);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 540;
+    f.Q.value = 4.0;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.075, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(f).connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  }
+
+  public playWindowLatch(open: boolean): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(open ? 520 : 410, now);
+    osc.frequency.exponentialRampToValueAtTime(open ? 780 : 280, now + 0.09);
+    g.gain.setValueAtTime(0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  public playBark(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(210, now + 0.14);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 680;
+    bp.Q.value = 2.0;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.07, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(bp).connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playMissionUp(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((n, i) => {
+      const t = now + i * 0.1;
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = n;
+      g.gain.setValueAtTime(0.11, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+      osc.connect(g).connect(this.masterGain!);
+      osc.start(t);
+      osc.stop(t + 0.38);
+    });
+  }
+
+  /**
+   * Speaks Hinglish dialogue aloud using device TTS (hi-IN / en-IN preferred!)
+   * with a tiny soft vocal pop fallback so voices always feel alive.
+   */
+  public speak(text: string, gender: 'M' | 'F' = 'M', onEnd?: () => void): void {
+    if (this.muted || !this.speechEnabled) {
+      onEnd?.();
+      return;
+    }
+    this.stopSpeech();
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const utter = new SpeechSynthesisUtterance(text);
+        const hiVoice = this.voices.find((v) => v.lang.toLowerCase().startsWith('hi'));
+        const inVoice = this.voices.find((v) => v.lang.toLowerCase().includes('in'));
+        if (hiVoice) utter.voice = hiVoice;
+        else if (inVoice) utter.voice = inVoice;
+        utter.lang = hiVoice?.lang || inVoice?.lang || 'en-IN';
+        utter.pitch = gender === 'F' ? 1.24 : 0.94;
+        utter.rate = 0.98;
+        utter.volume = 0.95;
+        if (onEnd) utter.onend = onEnd;
+        window.speechSynthesis.speak(utter);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    this.playActionPop();
+    onEnd?.();
+  }
+
+  public stopSpeech(): void {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  public playVoiceSyllable(gender: 'M' | 'F' = 'M'): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    const base = gender === 'F' ? 255 : 155;
+    osc.frequency.setValueAtTime(base + Math.random() * 55, now);
+    g.gain.setValueAtTime(0.025, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.05);
   }
 
   public playBirdChirp(): void {
@@ -165,7 +504,7 @@ export class VillageAudio {
       osc.frequency.exponentialRampToValueAtTime(f * 1.45, t + 0.06);
       osc.frequency.exponentialRampToValueAtTime(f * 0.9, t + 0.11);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.032, t + 0.02);
+      g.gain.linearRampToValueAtTime(0.03, t + 0.02);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
       osc.connect(g).connect(this.masterGain);
       osc.start(t);
@@ -183,7 +522,7 @@ export class VillageAudio {
     g.gain.setValueAtTime(0.001, now);
     for (let i = 0; i < 4; i++) {
       const t = now + i * 0.06;
-      g.gain.linearRampToValueAtTime(0.015, t + 0.015);
+      g.gain.linearRampToValueAtTime(0.014, t + 0.015);
       g.gain.linearRampToValueAtTime(0.001, t + 0.045);
     }
     osc.connect(g).connect(this.masterGain);
@@ -192,17 +531,17 @@ export class VillageAudio {
   }
 
   public playThunder(): void {
-    if (!this.ctx || !this.masterGain) return;
+    if (!this.ctx || !this.masterGain || !this.noiseBuf) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
-    src.buffer = this.createNoiseBuffer(2.4);
+    src.buffer = this.noiseBuf;
     const f = this.ctx.createBiquadFilter();
     f.type = 'lowpass';
     f.frequency.setValueAtTime(190, now);
     f.frequency.exponentialRampToValueAtTime(55, now + 2.2);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.32, now + 0.14);
+    g.gain.linearRampToValueAtTime(0.3, now + 0.14);
     g.gain.exponentialRampToValueAtTime(0.001, now + 2.3);
     src.connect(f).connect(g).connect(this.masterGain);
     src.start(now);
@@ -235,8 +574,7 @@ export class VillageAudio {
   public playCoin(): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
-    const notes = [880, 1320];
-    notes.forEach((n, i) => {
+    [880, 1320].forEach((n, i) => {
       const t = now + i * 0.08;
       const osc = this.ctx!.createOscillator();
       const g = this.ctx!.createGain();
@@ -267,10 +605,10 @@ export class VillageAudio {
   }
 
   public playWaterSplash(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.ctx || !this.masterGain || !this.noiseBuf || this.muted) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
-    src.buffer = this.createNoiseBuffer(0.7);
+    src.buffer = this.noiseBuf;
     const f = this.ctx.createBiquadFilter();
     f.type = 'bandpass';
     f.frequency.setValueAtTime(900, now);

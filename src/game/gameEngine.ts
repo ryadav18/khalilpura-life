@@ -10,12 +10,13 @@ import {
   WEATHER_META,
 } from './constants';
 import { VillageAudio } from './audio';
+import { STORY_MISSIONS } from './missions';
 import { NPCSystem } from './npcSystem';
 import { PlayerController } from './playerController';
 import { createSkyDome } from './shaders';
 import { clearSave, loadSave, writeSave } from './storage';
 import { createTextureBundle } from './textures';
-import type { CropType, HudSnapshot, InteractableDef, SaveData, WeatherType } from './types';
+import type { CropType, FloatingPopup, GroundSurface, HudSnapshot, InteractableDef, SaveData, VehicleDef, WeatherType } from './types';
 import { buildKhalilpuraScene, type BuiltVillage } from './villageBuilder';
 import { WeatherSystem } from './weatherSystem';
 import { generateKhalilpuraWorld, type WorldData } from './worldData';
@@ -47,8 +48,17 @@ export class GameEngine {
   private weatherTimer = 95;
   private dukanSaleTimer = 0;
   private lastRoosterDay = -1;
+  private hitStopTimer = 0;
+  private combatCooldown = 0;
+  private impactRingLife = 0;
+  private bagSwing = 0;
+  private lastEnteredHome = false;
+  private barkTimer = 14;
+  private floatingList: Array<{ id: number; text: string; color: string; wx: number; wy: number; wz: number; life: number }> = [];
+  private popupSeq = 0;
+  private dialogueSeq = 0;
 
-  // Input state
+  // Input state (multi-touch independent!)
   public inputX = 0;
   public inputY = 0;
   public sprinting = false;
@@ -58,31 +68,27 @@ export class GameEngine {
   private paused = false;
   private lifeComplete = false;
   private state: SaveData;
-  private timeSpeed = 1; // 1x = 1 game hour per ~24 real sec
+  private timeSpeed = 1;
   private busyAction: { label: string; duration: number; timer: number; onDone: () => void } | null = null;
   private toast: { id: number; text: string; tone: 'info' | 'good' | 'warn' | 'funny'; timer: number } | null = null;
   private toastSeq = 0;
   private waypoint: { x: number; z: number; label: string } | null = null;
-  private activeDialogue: { npcName: string; role: string; text: string; friendship: number } | null = null;
+  private activeDialogue: { npcName: string; role: string; text: string; friendship: number; seq: number } | null = null;
   private shopMode: HudSnapshot['shopMode'] = null;
   private pendingFarmPlotId: string | null = null;
+  private currentSurface: GroundSurface = 'grass';
   private onHud: (snap: HudSnapshot) => void;
 
   constructor(canvas: HTMLCanvasElement, onHud: (snap: HudSnapshot) => void) {
     this.onHud = onHud;
     this.world = generateKhalilpuraWorld();
-    this.state = loadSave() || this.createFreshState(1, 'Raju Yadav');
+    const loaded = loadSave();
+    this.state = loaded ? this.migrateSave(loaded) : this.createFreshState(1, 'Raju Yadav');
     this.audio.setMuted(this.state.muted);
-
-    // Sync saved plot states into world.plots
+    this.audio.setSpeechEnabled(this.state.speechEnabled);
     this.syncPlotsFromSave();
 
-    // High-craft WebGL2 renderer tuned for mobile GPUs
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
@@ -91,15 +97,12 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.25, 500);
 
-    // Sky Dome shader
     const sky = createSkyDome();
     this.skyUniforms = sky.uniforms;
     this.scene.add(sky.mesh);
 
-    // Dynamic lights
     this.hemiLight = new THREE.HemisphereLight('#d6ebff', '#6d5e43', 0.9);
     this.scene.add(this.hemiLight);
 
@@ -117,7 +120,6 @@ export class GameEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Textures & 3D Khalilpura village
     const tex = createTextureBundle();
     this.village = buildKhalilpuraScene(this.world, tex);
     this.village.updateHouseLevel(this.state.houseLevel);
@@ -125,27 +127,45 @@ export class GameEngine {
     this.updateDukanSign();
     this.scene.add(this.village.root);
 
-    // 340 villagers crowd
-    this.npcs = new NPCSystem(this.world.npcSeeds);
+    this.npcs = new NPCSystem(this.world.npcSeeds, this.world.badmashSeeds);
     this.scene.add(this.npcs.group);
 
-    // Weather, smoke, fireflies & birds
     this.weatherSys = new WeatherSystem(this.village.smokeSources);
     this.scene.add(this.weatherSys.group);
 
-    // Player
     this.player = new PlayerController(this.state.playerPos.x, this.state.playerPos.z);
     this.player.yaw = this.state.playerPos.yaw;
     this.player.camYaw = this.state.playerPos.yaw + Math.PI;
     this.scene.add(this.player.group);
 
-    // Update parked bicycle visibility
-    this.village.bicycleMesh.visible = this.state.hasBicycle && !this.player.onBicycle;
+    // Point waypoint to active story mission automatically!
+    const m = STORY_MISSIONS[this.state.currentMissionIdx];
+    if (m) this.setWaypoint(m.waypoint.x, m.waypoint.z, m.waypoint.label, true);
 
     window.addEventListener('resize', this.handleResize);
     this.lastTs = performance.now();
     this.emitHud();
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private migrateSave(s: SaveData): SaveData {
+    const fresh = this.createFreshState(s.generation || 1, s.playerName || 'Raju Yadav');
+    return {
+      ...fresh,
+      ...s,
+      stats: { ...fresh.stats, ...(s.stats || {}) },
+      inventory: { ...fresh.inventory, ...(s.inventory || {}) },
+      hasDanda: s.hasDanda ?? true,
+      speechEnabled: s.speechEnabled ?? true,
+      doorOpen: s.doorOpen ?? false,
+      windowOpen: s.windowOpen ?? true,
+      xp: s.xp ?? 0,
+      level: s.level ?? 1,
+      badmashDefeated: s.badmashDefeated ?? 0,
+      currentMissionIdx: s.currentMissionIdx ?? 0,
+      missionProgress: s.missionProgress ?? 0,
+      completedMissions: s.completedMissions ?? [],
+    };
   }
 
   private createFreshState(generation: number, playerName: string): SaveData {
@@ -156,12 +176,15 @@ export class GameEngine {
       ageYears: generation === 1 ? 8 : 6,
       ageFraction: 0,
       day: 1,
-      timeOfDay: 7.5, // Warm golden Bihar morning!
+      timeOfDay: 7.5,
       weather: 'dhoop',
       rupees: 250,
+      xp: 0,
+      level: 1,
       houseLevel: 1,
-      hasBicycle: true, // Classic family Hero cycle parked right outside Apna Ghar!
+      hasBicycle: true,
       hasCow: true,
+      hasDanda: true,
       married: false,
       spouseName: '',
       childrenCount: 0,
@@ -171,6 +194,13 @@ export class GameEngine {
       karma: 10,
       friendsMade: 0,
       totalHarvests: 0,
+      badmashDefeated: 0,
+      doorOpen: false,
+      windowOpen: true,
+      speechEnabled: true,
+      currentMissionIdx: 0,
+      missionProgress: 0,
+      completedMissions: [],
       stats: {
         hunger: 82,
         energy: 88,
@@ -178,8 +208,9 @@ export class GameEngine {
         hygiene: 86,
         bladder: 72,
         happiness: 84,
-        health: 95,
+        health: 100,
         education: 12,
+        stamina: 100,
       },
       inventory: {
         dhaan: 2,
@@ -199,8 +230,8 @@ export class GameEngine {
         growth: p.growth,
         watered: p.watered,
       })),
-      playerPos: { x: PLAYER_HOME_POS.x, z: PLAYER_HOME_POS.z - 8.5, yaw: Math.PI },
-      memories: ['Khalilpura mein naya safar shuru hua (PIN 804426, Arwal, Bihar)!'],
+      playerPos: { x: PLAYER_HOME_POS.x, z: PLAYER_HOME_POS.z - 8.2, yaw: Math.PI },
+      memories: ['Khalilpura v2.0 mein naya safar shuru hua (PIN 804426, Arwal, Bihar)!'],
       autoWeather: true,
       muted: false,
     };
@@ -236,15 +267,19 @@ export class GameEngine {
       this.player.x = this.state.playerPos.x;
       this.player.z = this.state.playerPos.z;
       this.player.yaw = this.state.playerPos.yaw;
-      this.player.onBicycle = false;
+      this.player.activeVehicle = null;
+      this.player.dandaEquipped = false;
       this.village.updateHouseLevel(1);
       this.updateDukanSign();
       this.lifeComplete = false;
+      const m0 = STORY_MISSIONS[0];
+      if (m0) this.setWaypoint(m0.waypoint.x, m0.waypoint.z, m0.waypoint.label, true);
     }
     this.started = true;
     this.paused = false;
     this.audio.playBirdChirp();
-    this.showToast(`Swagat hai ${this.state.playerName}! Khalilpura, Arwal me aapka ghar taiyar hai.`, 'good');
+    const curM = STORY_MISSIONS[this.state.currentMissionIdx];
+    this.showToast(`Swagat hai ${this.state.playerName}! Mission ${curM ? curM.level : 1}: ${curM ? curM.title : 'Free Play'}`, 'good');
     this.emitHud();
   }
 
@@ -255,16 +290,59 @@ export class GameEngine {
     this.state = this.createFreshState(nextGen, `${this.state.playerName.split(' ')[0]} Jr.`);
     this.state.houseLevel = houseLvl;
     this.state.rupees = heritageMoney;
-    this.state.memories = [`Peedhi ${nextGen} shuru hui! Purane parivar ne ₹${heritageMoney} aur Level-${houseLvl} ghar chhoda.`];
+    this.state.memories = [`Peedhi ${nextGen} shuru hui! Virasat: ₹${heritageMoney}, Ghar L${houseLvl}.`];
     this.village.updateHouseLevel(houseLvl);
     this.player.x = PLAYER_HOME_POS.x;
-    this.player.z = PLAYER_HOME_POS.z - 8.5;
-    this.player.onBicycle = false;
+    this.player.z = PLAYER_HOME_POS.z - 8.2;
+    this.player.activeVehicle = null;
     this.lifeComplete = false;
     this.shopMode = null;
     this.persist();
-    this.showToast(`Nayi Peedhi (${nextGen}) shuru hui! Virasat: ₹${heritageMoney}`, 'good');
+    this.showToast(`Nayi Peedhi (${nextGen}) shuru! Virasat ₹${heritageMoney}`, 'good');
     this.emitHud();
+  }
+
+  private addPopup(text: string, color: string, wx: number, wy: number, wz: number): void {
+    this.floatingList.push({ id: ++this.popupSeq, text, color, wx, wy, wz, life: 1.25 });
+  }
+
+  private checkMissionEvent(eventKey: string): void {
+    const m = STORY_MISSIONS[this.state.currentMissionIdx];
+    if (!m || m.eventKey !== eventKey) return;
+    this.state.missionProgress++;
+    if (this.state.missionProgress >= m.goal) {
+      this.state.completedMissions.push(m.id);
+      this.state.rupees += m.rewardRs;
+      this.gainXp(m.rewardXp);
+      this.state.missionProgress = 0;
+      this.state.currentMissionIdx++;
+      this.audio.playMissionUp();
+      this.addMemory(`Mission Poora: ${m.title} (+₹${m.rewardRs})`);
+      this.addPopup(`MISSION DONE! +₹${m.rewardRs}`, '#4ade80', this.player.x, 2.7, this.player.z);
+      const nextM = STORY_MISSIONS[this.state.currentMissionIdx];
+      if (nextM) {
+        this.showToast(`Mission L${m.level} Done! Next L${nextM.level}: ${nextM.title}`, 'good');
+        this.setWaypoint(nextM.waypoint.x, nextM.waypoint.z, nextM.waypoint.label, true);
+      } else {
+        this.showToast('Sabhi 10 Story Missions poore! Ab poori zindagi free play enjoy karo!', 'good');
+        this.clearWaypoint();
+      }
+      this.persist();
+    } else {
+      this.showToast(`Mission Progress: ${this.state.missionProgress}/${m.goal} (${m.title})`, 'info');
+    }
+  }
+
+  private gainXp(amount: number): void {
+    this.state.xp += amount;
+    const needed = this.state.level * 120;
+    if (this.state.xp >= needed) {
+      this.state.xp -= needed;
+      this.state.level++;
+      this.state.stats.health = 100;
+      this.state.stats.stamina = 100;
+      this.showToast(`LEVEL UP! Ab aap Level ${this.state.level} ho!`, 'good');
+    }
   }
 
   public setPaused(p: boolean): void {
@@ -280,16 +358,21 @@ export class GameEngine {
     this.emitHud();
   }
 
+  public toggleSpeech(): void {
+    this.state.speechEnabled = !this.state.speechEnabled;
+    this.audio.setSpeechEnabled(this.state.speechEnabled);
+    this.showToast(this.state.speechEnabled ? 'Bolne wali Voice ON!' : 'Voice OFF (Only Text)', 'info');
+    this.persist();
+    this.emitHud();
+  }
+
   public setWeather(w: WeatherType): void {
     this.state.weather = w;
     this.state.autoWeather = false;
     this.showToast(`Mausam badla: ${WEATHER_META[w].label}`, 'info');
     if (w === 'barish') {
-      // Monsoon rain waters all crops automatically!
       this.world.plots.forEach((p) => {
-        if (p.owner === 'player' && (p.stage === 'sown' || p.stage === 'growing')) {
-          p.watered = true;
-        }
+        if (p.owner === 'player' && (p.stage === 'sown' || p.stage === 'growing')) p.watered = true;
       });
       this.audio.playThunder();
     }
@@ -320,14 +403,16 @@ export class GameEngine {
 
   public closeDialogue(): void {
     this.activeDialogue = null;
+    this.player.talking = false;
+    this.audio.stopSpeech();
     this.emitHud();
   }
 
-  public setWaypoint(x: number, z: number, label: string): void {
+  public setWaypoint(x: number, z: number, label: string, silent = false): void {
     this.waypoint = { x, z, label };
     this.village.waypointMarker.position.set(x, 0, z);
     this.village.waypointMarker.visible = true;
-    this.showToast(`Rasta set: ${label}`, 'info');
+    if (!silent) this.showToast(`Rasta set: ${label}`, 'info');
     this.emitHud();
   }
 
@@ -338,6 +423,11 @@ export class GameEngine {
   }
 
   public teleportTo(x: number, z: number, label: string): void {
+    if (this.player.activeVehicle) {
+      this.player.activeVehicle.x = x;
+      this.player.activeVehicle.z = z;
+      this.player.activeVehicle.speed = 0;
+    }
     this.player.x = x;
     this.player.z = z;
     this.shopMode = null;
@@ -348,12 +438,13 @@ export class GameEngine {
   }
 
   public orbitCamera(deltaYaw: number, deltaPitch: number): void {
+    this.player.markManualCamera();
     this.player.camYaw -= deltaYaw;
     this.player.camPitch = THREE.MathUtils.clamp(this.player.camPitch + deltaPitch, 0.14, 1.05);
   }
 
   public zoomCamera(delta: number): void {
-    this.player.camDist = THREE.MathUtils.clamp(this.player.camDist + delta, 5.5, 24);
+    this.player.camDist = THREE.MathUtils.clamp(this.player.camDist + delta, 5.0, 24);
   }
 
   public triggerJump(): void {
@@ -361,27 +452,156 @@ export class GameEngine {
     this.player.jump();
   }
 
-  public toggleBicycle(): void {
+  // COMBAT: Mukka (Punch) & Danda (Bamboo Lathi)
+  public triggerAttack(kind: 'punch' | 'danda'): void {
     this.audio.unlock();
-    if (!this.state.hasBicycle) {
-      this.showToast('Kisan Kirana Dukan se Hero Cycle kharido (₹320)!', 'warn');
+    if (this.player.activeVehicle || this.busyAction || this.combatCooldown > 0) return;
+    if (kind === 'danda' && !this.state.hasDanda) {
+      this.showToast('Kirana Dukan se Bamboo Danda kharido (₹110)!', 'warn');
       return;
     }
-    this.player.onBicycle = !this.player.onBicycle;
-    this.village.bicycleMesh.visible = !this.player.onBicycle;
-    if (!this.player.onBicycle) {
-      this.village.bicycleMesh.position.set(this.player.x + 1.0, 0, this.player.z);
+    if (this.state.stats.stamina < 8) {
+      this.showToast('Thak gaye! Thoda aaram karo ya Chai/Sattu piyo.', 'warn');
+      return;
     }
-    this.audio.playCycleBell();
+
+    this.state.stats.stamina = Math.max(0, this.state.stats.stamina - (kind === 'danda' ? 12 : 7));
+    this.combatCooldown = kind === 'danda' ? 0.42 : 0.28;
+    this.player.startAttack(kind);
+
+    if (kind === 'danda') this.audio.playDandaSwing();
+    else this.audio.playPunchSwing();
+
+    // Check Akhara punching sack!
+    const bagDist = Math.hypot(this.player.x + 36, this.player.z + 60);
+    if (bagDist < 3.6) {
+      this.bagSwing = 1.1;
+      this.audio.playDandaHit();
+      this.player.camShake = 0.25;
+      this.state.stats.happiness += 5;
+      this.gainXp(8);
+      this.addPopup('TRAINING +8 XP', '#ffd166', -36, 2.5, -60);
+      this.haptic();
+      this.emitHud();
+      return;
+    }
+
+    // Check Badmash Fighters
+    const range = kind === 'danda' ? 3.8 : 2.6;
+    const damage = kind === 'danda' ? 32 : 18;
+    const knock = kind === 'danda' ? 2.4 : 1.3;
+    const res = this.npcs.hitBadmashInRange(this.player.x, this.player.z, this.player.yaw, range, damage, knock);
+    if (res.hit) {
+      if (kind === 'danda') this.audio.playDandaHit();
+      else this.audio.playPunchHit();
+      this.hitStopTimer = 0.045; // snappy punch hit-stop!
+      this.player.camShake = kind === 'danda' ? 0.65 : 0.42;
+      this.impactRingLife = 1.0;
+      this.village.impactRing.position.set(res.hit.x, 0.2, res.hit.z);
+      this.haptic();
+      this.addPopup(`-${damage} ${kind === 'danda' ? 'DANDA!' : 'MUKKA!'}`, '#ff6b6b', res.hit.x, 2.4, res.hit.z);
+
+      if (res.defeated) {
+        const reward = 75 + Math.floor(Math.random() * 45);
+        this.state.rupees += reward;
+        this.state.badmashDefeated++;
+        this.state.karma += 18;
+        this.gainXp(45);
+        this.audio.playCoin();
+        this.addPopup(`+₹${reward} VICTORY!`, '#4ade80', res.hit.x, 3.0, res.hit.z);
+        this.showToast(`${res.hit.name} bhag gaya! Inam +₹${reward}`, 'good');
+        this.checkMissionEvent('defeat_badmash');
+      }
+      this.emitHud();
+      return;
+    }
+
+    // Gentle funny reaction if swinging near peaceful villager
+    const vill = this.npcs.getNearestNPC(this.player.x, this.player.z, 3.0);
+    if (vill) {
+      this.showToast(`${vill.name.split(' ')[0]}: "Arre bhai! Hamein kyun maar rahe ho, Badmash mod par hain!"`, 'funny');
+    }
+    this.emitHud();
+  }
+
+  public toggleDanda(): void {
+    if (!this.state.hasDanda) {
+      this.showToast('Kirana Dukan se Danda kharido!', 'warn');
+      return;
+    }
+    this.player.dandaEquipped = !this.player.dandaEquipped;
+    this.audio.playActionPop();
+    this.showToast(this.player.dandaEquipped ? 'Bamboo Danda haath mein!' : 'Danda rakh diya.', 'info');
+    this.emitHud();
+  }
+
+  // VEHICLE Controls (Hero Cycle, Splendor Bike, Auto BR-56, Tractor!)
+  public findNearestVehicle(maxDist = 4.6): VehicleDef | null {
+    let best: VehicleDef | null = null;
+    let bestD = maxDist;
+    for (const v of this.world.vehicles) {
+      const d = Math.hypot(v.x - this.player.x, v.z - this.player.z);
+      if (d < bestD) {
+        bestD = d;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  public toggleNearestVehicle(): void {
+    this.audio.unlock();
+    if (this.player.activeVehicle) {
+      const v = this.player.activeVehicle;
+      v.speed = 0;
+      this.player.x = v.x + Math.cos(v.yaw) * 1.45;
+      this.player.z = v.z - Math.sin(v.yaw) * 1.45;
+      this.player.activeVehicle = null;
+      this.audio.updateEngine(null, 0);
+      this.showToast(`${v.name} se utar gaye.`, 'info');
+      this.emitHud();
+      return;
+    }
+    const v = this.findNearestVehicle(5.0);
+    if (!v) {
+      // Quick-toggle Hero Cycle if no vehicle right next to player
+      const cyc = this.world.vehicles.find((x) => x.kind === 'cycle');
+      if (cyc && this.state.hasBicycle) {
+        cyc.x = this.player.x;
+        cyc.z = this.player.z;
+        cyc.yaw = this.player.yaw;
+        this.player.activeVehicle = cyc;
+        this.audio.playCycleBell();
+        this.showToast('Hero Cycle par sawar! Tring-Tring!', 'good');
+        this.checkMissionEvent('drive_vehicle');
+        this.emitHud();
+      } else {
+        this.showToast('Kisi Bike, Auto BR-56 ya Tractor ke paas jao!', 'info');
+      }
+      return;
+    }
+    this.player.activeVehicle = v;
+    this.player.x = v.x;
+    this.player.z = v.z;
+    this.audio.playHorn(v.kind);
     this.haptic();
-    this.showToast(this.player.onBicycle ? 'Hero Cycle par sawar! Tring-Tring!' : 'Cycle khadi kar di.', 'info');
+    this.showToast(`${v.name} (${v.plate}) start!`, 'good');
+    this.checkMissionEvent('drive_vehicle');
     this.emitHud();
   }
 
   public ringBell(): void {
     this.audio.unlock();
-    this.audio.playCycleBell();
-    this.showToast('Tring-Tring! Hato bhai!', 'funny');
+    if (this.player.activeVehicle) {
+      this.audio.playHorn(this.player.activeVehicle.kind);
+      this.showToast(
+        this.player.activeVehicle.kind === 'cycle' ? 'Tring-Tring!' : `${this.player.activeVehicle.name} Horn! Peep-Peep!`,
+        'funny',
+      );
+    } else {
+      this.audio.playCycleBell();
+      this.showToast('Tring-Tring! Hato bhai!', 'funny');
+    }
   }
 
   private haptic(): void {
@@ -411,6 +631,7 @@ export class GameEngine {
     s.happiness = THREE.MathUtils.clamp(s.happiness, 0, 100);
     s.health = THREE.MathUtils.clamp(s.health, 0, 100);
     s.education = THREE.MathUtils.clamp(s.education, 0, 100);
+    s.stamina = THREE.MathUtils.clamp(s.stamina, 0, 100);
   }
 
   private runBusy(label: string, duration: number, onDone: () => void): void {
@@ -423,27 +644,42 @@ export class GameEngine {
     this.audio.unlock();
     if (this.busyAction) return;
 
+    if (this.player.activeVehicle) {
+      this.toggleNearestVehicle();
+      return;
+    }
+
+    const nearVeh = this.findNearestVehicle(4.0);
+    if (nearVeh) {
+      this.toggleNearestVehicle();
+      return;
+    }
+
     const near = this.findNearestInteractable();
     if (near) {
       this.handleInteract(near);
       return;
     }
 
-    const npc = this.npcs.getNearestNPC(this.player.x, this.player.z, 4.8);
+    const npc = this.npcs.getNearestNPC(this.player.x, this.player.z, 4.9);
     if (npc) {
       const text = this.npcs.talkTo(npc);
-      if (npc.friendship === 12) {
-        this.state.friendsMade++;
-      }
+      if (npc.friendship === 12) this.state.friendsMade++;
       this.state.stats.happiness += 8;
       this.clampStats();
-      this.audio.playActionPop();
       this.activeDialogue = {
         npcName: npc.name,
         role: `${npc.role.toUpperCase()} • Age ${npc.age}`,
         text,
         friendship: npc.friendship,
+        seq: ++this.dialogueSeq,
       };
+      this.npcs.setTalking(npc.id, 4.5, this.elapsed);
+      this.player.talking = true;
+      this.audio.speak(text, npc.gender, () => {
+        this.player.talking = false;
+      });
+      this.checkMissionEvent('talk_npc');
       this.emitHud();
     }
   }
@@ -451,10 +687,28 @@ export class GameEngine {
   private handleInteract(act: InteractableDef): void {
     this.haptic();
     switch (act.kind) {
+      case 'door_toggle':
+        this.state.doorOpen = !this.state.doorOpen;
+        this.audio.playDoorCreak(this.state.doorOpen);
+        this.showToast(this.state.doorOpen ? 'Darwaza khul gaya! Ab ghar ke andar jaao!' : 'Darwaza band kar diya.', 'info');
+        this.persist();
+        this.emitHud();
+        break;
+      case 'window_toggle':
+        this.state.windowOpen = !this.state.windowOpen;
+        this.audio.playWindowLatch(this.state.windowOpen);
+        this.showToast(this.state.windowOpen ? 'Khidki khul gayi — thandi hawa aa rahi hai!' : 'Khidki band kar di.', 'info');
+        this.persist();
+        this.emitHud();
+        break;
+      case 'sparring':
+        this.triggerAttack(this.player.dandaEquipped ? 'danda' : 'punch');
+        break;
       case 'sleep':
         this.runBusy('Charpai par so rahe hain...', 1.8, () => {
           this.state.stats.energy = 100;
-          this.state.stats.health += 12;
+          this.state.stats.stamina = 100;
+          this.state.stats.health = 100;
           this.state.stats.bladder -= 12;
           this.state.stats.hunger -= 10;
           this.advanceToNextMorning();
@@ -469,25 +723,16 @@ export class GameEngine {
           this.runBusy('Ghar ka garam Litti-Chokha kha rahe hain...', 1.3, () => {
             this.state.inventory.litti--;
             this.state.stats.hunger += 55;
-            this.state.stats.energy += 18;
+            this.state.stats.energy += 20;
             this.state.stats.happiness += 18;
             this.clampStats();
             this.audio.playActionPop();
             this.showToast('Wah! Maa ke haath ka Litti-Chokha!', 'good');
           });
-        } else if (this.state.inventory.sattu > 0) {
-          this.runBusy('Thanda Sattu sharbat pee rahe hain...', 1.0, () => {
-            this.state.inventory.sattu--;
-            this.state.stats.hunger += 30;
-            this.state.stats.thirst += 45;
-            this.state.stats.energy += 12;
-            this.clampStats();
-            this.showToast('Sattu piya — pet bhar gaya aur taqat aayi!', 'good');
-          });
         } else {
           this.runBusy('Dal-Bhaat-Tarkari bana kar kha rahe hain...', 1.5, () => {
-            this.state.stats.hunger += 40;
-            this.state.stats.thirst += 15;
+            this.state.stats.hunger += 42;
+            this.state.stats.thirst += 18;
             this.clampStats();
             this.showToast('Saada Dal-Bhaat khaya. Bazar se Litti lao!', 'info');
           });
@@ -509,7 +754,7 @@ export class GameEngine {
           this.state.stats.hygiene -= 18;
           this.state.stats.happiness += 10;
           this.clampStats();
-          this.showToast('Halka ho gaye! Ab Chapa-kal par haath zaroor dho lena!', 'funny');
+          this.showToast('Halka ho gaye! Ab Chapa-kal par haath dho lena!', 'funny');
         });
         break;
       case 'handpump':
@@ -517,9 +762,11 @@ export class GameEngine {
         this.runBusy('Chapa-kal chala kar haath-muh dho rahe hain...', 1.2, () => {
           this.state.stats.thirst = 100;
           this.state.stats.hygiene = 100;
-          this.state.stats.energy += 10;
+          this.state.stats.energy += 12;
+          this.state.stats.stamina = 100;
           this.clampStats();
           this.showToast('Thanda paani piya aur haath-muh chamak gaye!', 'good');
+          this.checkMissionEvent('handpump');
         });
         break;
       case 'pokhar_bath':
@@ -551,26 +798,26 @@ export class GameEngine {
       case 'school':
         this.runBusy('Prathamik Vidyalaya mein padhai chal rahi hai...', 2.0, () => {
           this.state.stats.education += 14;
-          this.state.stats.energy -= 12;
+          this.state.stats.energy -= 10;
           this.state.stats.happiness += 8;
-          this.state.timeOfDay = (this.state.timeOfDay + 2) % 24;
+          this.gainXp(25);
           this.clampStats();
           this.showToast('Padhai mast hui! Education +14!', 'good');
-          if (this.state.stats.education >= 50 && !this.state.memories.some((m) => m.includes('Top kiya'))) {
-            this.addMemory('Prathamik Vidyalaya Khalilpura mein Top kiya!');
-          }
+          this.checkMissionEvent('school_or_cricket');
         });
         break;
       case 'play_cricket':
         this.runBusy('Gully Cricket: Chhakka maaro!', 1.8, () => {
           this.state.stats.happiness += 28;
-          this.state.stats.energy -= 18;
-          this.state.stats.thirst -= 15;
+          this.state.stats.energy -= 16;
+          this.state.stats.thirst -= 12;
           this.state.karma += 2;
+          this.gainXp(20);
           this.clampStats();
           const runs = 12 + Math.floor(Math.random() * 38);
           this.audio.playActionPop();
           this.showToast(`Badhiya! ${runs} run maare doston ke saath!`, 'good');
+          this.checkMissionEvent('school_or_cricket');
         });
         break;
       case 'mandir':
@@ -578,18 +825,20 @@ export class GameEngine {
         this.runBusy('Devi Asthan Mandir mein pranam aur aarti...', 1.7, () => {
           this.state.karma += 12;
           this.state.stats.happiness += 24;
-          this.state.stats.health += 6;
+          this.state.stats.health += 10;
           this.clampStats();
           this.showToast('Jai Mata Di! Man ko shanti mili (+12 Karma).', 'good');
+          this.checkMissionEvent('pray');
         });
         break;
       case 'masjid':
         this.runBusy('Khalilpura Masjid mein dua aur shanti...', 1.7, () => {
           this.state.karma += 12;
           this.state.stats.happiness += 24;
-          this.state.stats.health += 6;
+          this.state.stats.health += 10;
           this.clampStats();
           this.showToast('Ameen! Dil ko sukoon mila (+12 Karma).', 'good');
+          this.checkMissionEvent('pray');
         });
         break;
       case 'samudayik':
@@ -599,12 +848,13 @@ export class GameEngine {
           this.state.stats.happiness += 12;
           this.audio.playCoin();
           this.clampStats();
-          this.showToast('Gaon ke kaam me madad ki! ₹60 samman aur +8 Karma.', 'good');
+          this.showToast('Gaon ke kaam me madad ki! ₹60 aur +8 Karma.', 'good');
         });
         break;
       case 'chabutra':
         this.runBusy('Peepal ki chhaon mein gyaan aur aaram...', 1.6, () => {
           this.state.stats.energy += 25;
+          this.state.stats.stamina = 100;
           this.state.stats.happiness += 18;
           this.state.karma += 6;
           this.clampStats();
@@ -613,11 +863,10 @@ export class GameEngine {
         break;
       case 'petrol':
         this.runBusy('Bhagwati Petroleum (NH Link) delivery shift...', 2.2, () => {
-          const wage = this.state.ageYears < 16 ? 45 : 95;
+          const wage = this.state.ageYears < 16 ? 50 : 95;
           this.state.rupees += wage;
-          this.state.stats.energy -= 20;
-          this.state.stats.hunger -= 12;
-          this.state.stats.thirst -= 14;
+          this.gainXp(22);
+          this.state.stats.energy -= 18;
           this.audio.playCoin();
           this.clampStats();
           this.showToast(`Kamai ho gayi! +₹${wage} (Bhagwati Petroleum)`, 'good');
@@ -628,14 +877,10 @@ export class GameEngine {
           this.state.inventory.milk += 2;
           this.state.rupees += 30;
           this.state.karma += 4;
-          this.state.stats.happiness += 10;
           this.audio.playCoin();
           this.clampStats();
-          this.showToast('Taaza doodh (+2) aur ₹30 kamai! Gaay khush hai.', 'good');
+          this.showToast('Taaza doodh (+2) aur ₹30 kamai!', 'good');
         });
-        break;
-      case 'cycle':
-        this.toggleBicycle();
         break;
       case 'upgrade_home':
         this.upgradeHouse();
@@ -658,11 +903,8 @@ export class GameEngine {
     this.village.updateHouseLevel(this.state.houseLevel);
     this.audio.playCoin();
     this.state.karma += 20;
-    this.state.stats.happiness = 100;
-    const msg =
-      this.state.houseLevel === 2
-        ? 'Apna Ghar ab Pakka Dhalai Terrace + Sintex Tank ban gaya!'
-        : 'Badhai! Apna Ghar ab 2-Story Solar Villa ban gaya!';
+    this.gainXp(60);
+    const msg = this.state.houseLevel === 2 ? 'Apna Ghar ab Pakka Dhalai Terrace ban gaya!' : 'Badhai! Apna Ghar ab 2-Story Solar Villa ban gaya!';
     this.addMemory(msg);
     this.showToast(msg, 'good');
     this.persist();
@@ -673,7 +915,7 @@ export class GameEngine {
     const item = CHAI_MENU.find((m) => m.id === itemId);
     if (!item) return;
     if (this.state.rupees < item.price) {
-      this.showToast(`₹${item.price} chahiye! Kheti ya Dukan se kamao.`, 'warn');
+      this.showToast(`₹${item.price} chahiye!`, 'warn');
       return;
     }
     this.state.rupees -= item.price;
@@ -681,9 +923,11 @@ export class GameEngine {
     this.state.stats.thirst += item.thirst;
     this.state.stats.energy += item.energy;
     this.state.stats.happiness += item.happy;
+    this.state.stats.stamina = 100;
     this.clampStats();
     this.audio.playCoin();
     this.showToast(`${item.name} liya! Ekdum swadisht!`, 'good');
+    this.checkMissionEvent('chai_buy');
     this.emitHud();
   }
 
@@ -702,18 +946,20 @@ export class GameEngine {
       this.showToast('Aapke paas pehle se Hero Cycle hai!', 'info');
       return;
     }
+    if (itemId === 'danda' && this.state.hasDanda) {
+      this.showToast('Strong Bamboo Danda pehle se hai!', 'info');
+      return;
+    }
     this.state.rupees -= item.price;
     if (itemId === 'litti') this.state.inventory.litti += 1;
     else if (itemId === 'sattu') this.state.inventory.sattu += 1;
     else if (itemId === 'seeds') this.state.inventory.seeds += 3;
     else if (itemId === 'chaiPackets') this.state.dukanStock += 6;
-    else if (itemId === 'cow') {
-      this.state.hasCow = true;
-      this.addMemory('Desi Gaay ghar laye!');
-    } else if (itemId === 'cycle') {
-      this.state.hasBicycle = true;
-      this.village.bicycleMesh.visible = true;
-      this.addMemory('Nayi Hero Cycle kharidi!');
+    else if (itemId === 'cow') this.state.hasCow = true;
+    else if (itemId === 'cycle') this.state.hasBicycle = true;
+    else if (itemId === 'danda') {
+      this.state.hasDanda = true;
+      this.player.dandaEquipped = true;
     }
     this.audio.playCoin();
     this.showToast(`${item.name} kharida!`, 'good');
@@ -724,12 +970,7 @@ export class GameEngine {
   public toggleDukan(): void {
     this.state.dukanOpen = !this.state.dukanOpen;
     this.updateDukanSign();
-    this.showToast(
-      this.state.dukanOpen
-        ? 'Apni Dukan khul gayi! Grahak aa rahe hain...'
-        : 'Apni Dukan band kar di.',
-      this.state.dukanOpen ? 'good' : 'info',
-    );
+    this.showToast(this.state.dukanOpen ? 'Apni Dukan khul gayi!' : 'Apni Dukan band kar di.', this.state.dukanOpen ? 'good' : 'info');
     this.persist();
     this.emitHud();
   }
@@ -742,30 +983,29 @@ export class GameEngine {
     this.state.rupees -= 50;
     this.state.dukanStock += 8;
     this.audio.playCoin();
-    this.showToast('Dukan mein +8 ration/chai stock aa gaya!', 'good');
+    this.showToast('Dukan mein +8 stock aa gaya!', 'good');
     this.emitHud();
   }
 
   public serveOneCustomer(): void {
     if (this.state.dukanStock <= 0) {
-      this.showToast('Stock khatam! Pehle restock karo.', 'warn');
+      this.showToast('Stock khatam! Restock karo.', 'warn');
       return;
     }
     this.state.dukanStock--;
     const earn = 35 + Math.floor(Math.random() * 25);
     this.state.rupees += earn;
     this.state.dukanEarned += earn;
-    this.state.stats.energy -= 6;
-    this.state.stats.happiness += 6;
+    this.gainXp(18);
     this.audio.playCoin();
-    this.clampStats();
     this.showToast(`Grahak ko samaan becha! +₹${earn}`, 'good');
+    this.checkMissionEvent('dukan_sell');
     this.emitHud();
   }
 
   public proposeShaadi(): void {
     if (this.state.ageYears < 20) {
-      this.showToast('Shaadi ke liye kam se kam age 20 saal honi chahiye!', 'warn');
+      this.showToast('Shaadi ke liye age 20+ honi chahiye!', 'warn');
       return;
     }
     if (this.state.married) {
@@ -773,29 +1013,24 @@ export class GameEngine {
         this.state.childrenCount++;
         this.state.karma += 25;
         this.state.stats.happiness = 100;
-        const msg = `Parivar mein naya bachcha aaya! Total bachche: ${this.state.childrenCount}`;
+        const msg = `Parivar mein naya bachcha aaya! Total: ${this.state.childrenCount}`;
         this.addMemory(msg);
         this.showToast(msg, 'good');
         this.persist();
         this.emitHud();
-      } else {
-        this.showToast(`Khushhaal parivar: ${this.state.spouseName} aur ${this.state.childrenCount} bachche!`, 'info');
       }
       return;
     }
     if (this.state.rupees < 300) {
-      this.showToast('Shaadi dhoom-dham se karne ke liye ₹300 chahiye!', 'warn');
+      this.showToast('Shaadi ke liye ₹300 chahiye!', 'warn');
       return;
     }
     this.state.rupees -= 300;
     this.state.married = true;
     this.state.spouseName = ['Sunita Devi', 'Kavita Verma', 'Priya Singh', 'Puja Yadav'][Math.floor(Math.random() * 4)];
     this.state.karma += 40;
-    this.state.stats.happiness = 100;
-    const msg = `Badhai! ${this.state.spouseName} ke saath Khalilpura mein dhoom-dham se Shaadi hui!`;
-    this.addMemory(msg);
     this.audio.playTempleBell();
-    this.showToast(msg, 'good');
+    this.showToast(`Badhai! ${this.state.spouseName} ke saath Shaadi hui!`, 'good');
     this.persist();
     this.emitHud();
   }
@@ -803,13 +1038,12 @@ export class GameEngine {
   private handleFarmPlot(plotId: string): void {
     const plot = this.world.plots.find((p) => p.id === plotId);
     if (!plot) return;
-
     if (plot.stage === 'fallow') {
-      this.runBusy('Khet mein hal chala rahe hain (Plowing)...', 1.5, () => {
+      this.runBusy('Khet mein hal chala rahe hain...', 1.5, () => {
         plot.stage = 'plowed';
         this.state.stats.energy -= 12;
         this.clampStats();
-        this.showToast(`${plot.label} jut gaya! Ab Beej bowo (Sow).`, 'good');
+        this.showToast(`${plot.label} jut gaya! Ab Beej bowo.`, 'good');
         this.persist();
       });
     } else if (plot.stage === 'plowed') {
@@ -818,36 +1052,30 @@ export class GameEngine {
       this.emitHud();
     } else if ((plot.stage === 'sown' || plot.stage === 'growing') && !plot.watered) {
       this.audio.playWaterSplash();
-      this.runBusy('Khet mein paani pata rahe hain (Watering)...', 1.3, () => {
+      this.runBusy('Khet mein paani pata rahe hain...', 1.3, () => {
         plot.watered = true;
         plot.growth = Math.min(1, plot.growth + 0.35);
-        if (plot.growth >= 1) plot.stage = 'ready';
-        else plot.stage = 'growing';
-        this.state.stats.energy -= 10;
-        this.clampStats();
-        this.showToast(`${plot.label} mein paani diya! Fasal badh rahi hai.`, 'good');
+        plot.stage = plot.growth >= 1 ? 'ready' : 'growing';
+        this.showToast(`${plot.label} mein paani diya!`, 'good');
         this.persist();
       });
     } else if (plot.stage === 'ready') {
       const meta = CROP_META[plot.crop];
-      this.runBusy(`${meta.label} kaat rahe hain (Harvesting)...`, 1.7, () => {
+      this.runBusy(`${meta.label} kaat rahe hain...`, 1.7, () => {
         plot.stage = 'fallow';
         plot.growth = 0;
         plot.watered = false;
         this.state.inventory[plot.crop]++;
         this.state.rupees += meta.sellPrice;
         this.state.totalHarvests++;
-        this.state.karma += 6;
-        this.state.stats.energy -= 14;
-        this.state.stats.happiness += 16;
+        this.gainXp(35);
         this.audio.playCoin();
-        this.clampStats();
-        if (this.state.totalHarvests === 1) this.addMemory('Pehli fasal kaati aur mandi mein bechi!');
         this.showToast(`Fasal kaat li! +₹${meta.sellPrice} (${meta.label})`, 'good');
+        this.checkMissionEvent('harvest');
         this.persist();
       });
     } else {
-      this.showToast(`${plot.label}: ${CROP_META[plot.crop].label} pak raha hai (${Math.round(plot.growth * 100)}%).`, 'info');
+      this.showToast(`${plot.label}: ${Math.round(plot.growth * 100)}% taiyar.`, 'info');
     }
   }
 
@@ -868,7 +1096,7 @@ export class GameEngine {
     this.shopMode = null;
     this.pendingFarmPlotId = null;
     this.audio.playActionPop();
-    this.showToast(`${meta.label} bo diya! Paani do aur intezar karo.`, 'good');
+    this.showToast(`${meta.label} bo diya!`, 'good');
     this.persist();
     this.emitHud();
   }
@@ -876,18 +1104,13 @@ export class GameEngine {
   private advanceToNextMorning(): void {
     this.state.day++;
     this.state.timeOfDay = 6.2;
-    // Age smoothly: every 1 game day = +1 year of life journey (so player experiences Bachpan → Budhapa gracefully!)
-    this.state.ageFraction += 1.0;
     const oldStage = getLifeStage(this.state.ageYears);
     this.state.ageYears = Math.min(82, this.state.ageYears + 1);
     const newStage = getLifeStage(this.state.ageYears);
     if (oldStage !== newStage) {
-      const m = `Zindagi ka naya daur: ${LIFE_STAGE_META[newStage].label}!`;
-      this.addMemory(m);
-      this.showToast(m, 'good');
+      this.addMemory(`Naya daur: ${LIFE_STAGE_META[newStage].label}!`);
+      this.showToast(`Zindagi ka naya daur: ${LIFE_STAGE_META[newStage].label}!`, 'good');
     }
-
-    // Advance crops overnight
     for (const p of this.world.plots) {
       if (p.owner !== 'player') continue;
       if (p.stage === 'sown' || p.stage === 'growing') {
@@ -897,26 +1120,18 @@ export class GameEngine {
         p.watered = this.state.weather === 'barish';
       }
     }
-
-    // Daily income from Desi Gaay
-    if (this.state.hasCow) {
-      this.state.rupees += 20;
-    }
-
-    // Natural seasonal weather shift
+    if (this.state.hasCow) this.state.rupees += 20;
     if (this.state.autoWeather && Math.random() < 0.45) {
       this.state.weather = WEATHER_ORDER[Math.floor(Math.random() * WEATHER_ORDER.length)];
     }
-
     if (this.state.ageYears >= 80 && !this.lifeComplete) {
       this.lifeComplete = true;
-      this.addMemory('Khalilpura mein ek poori, shandaar zindagi jee kar yaadgaar banayi!');
     }
   }
 
   public advanceAgeManual(): void {
     this.advanceToNextMorning();
-    this.showToast(`Agla Saal! Age ${this.state.ageYears} (${LIFE_STAGE_META[getLifeStage(this.state.ageYears)].label})`, 'info');
+    this.showToast(`Agla Saal! Age ${this.state.ageYears}`, 'info');
     this.persist();
     this.emitHud();
   }
@@ -968,6 +1183,43 @@ export class GameEngine {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   };
 
+  private updateDogs(dt: number): void {
+    for (const d of this.world.dogs) {
+      const vis = this.village.dogMeshes.get(d.id);
+      if (!vis) continue;
+      if (d.waitTimer > 0) {
+        d.waitTimer -= dt;
+        if (d.waitTimer <= 0) {
+          d.targetX = d.homeX + (Math.random() - 0.5) * 16;
+          d.targetZ = d.homeZ + (Math.random() - 0.5) * 16;
+        }
+      } else {
+        const dx = d.targetX - d.x;
+        const dz = d.targetZ - d.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 1.0) {
+          d.waitTimer = 1.5 + Math.random() * 4;
+        } else {
+          d.x += (dx / dist) * 2.2 * dt;
+          d.z += (dz / dist) * 2.2 * dt;
+          d.yaw = Math.atan2(dx, dz);
+        }
+      }
+      vis.group.position.set(d.x, 0, d.z);
+      vis.group.rotation.y = d.yaw;
+      vis.tail.rotation.z = Math.sin(this.elapsed * 9 + d.phase) * 0.45;
+      vis.legMeshes.forEach((lm, idx) => {
+        lm.rotation.x = d.waitTimer > 0 ? 0 : Math.sin(this.elapsed * 9 + idx * Math.PI) * 0.4;
+      });
+    }
+    this.barkTimer -= dt;
+    if (this.barkTimer <= 0) {
+      this.barkTimer = 16 + Math.random() * 14;
+      const nearDog = this.world.dogs.find((d) => Math.hypot(d.x - this.player.x, d.z - this.player.z) < 18);
+      if (nearDog) this.audio.playBark();
+    }
+  }
+
   private loop = (ts: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
     const rawDt = (ts - this.lastTs) / 1000;
@@ -983,38 +1235,31 @@ export class GameEngine {
       this.fpsFrames = 0;
     }
 
-    // Gentle cinematic title orbit before Play is tapped
     if (!this.started) {
       const a = this.elapsed * 0.14;
       this.camera.position.set(Math.cos(a) * 44, 17, Math.sin(a) * 44);
       this.camera.lookAt(8, 3, -6);
-      this.npcs.update(dt, this.elapsed, this.state.timeOfDay, this.state.weather);
+      this.npcs.update(dt, this.elapsed, this.state.timeOfDay, this.state.weather, 0, 0, this.camera.position.x, this.camera.position.z);
       this.weatherSys.update(
-        dt,
-        this.elapsed,
-        this.state.timeOfDay,
-        this.state.weather,
-        0,
-        0,
-        this.scene,
-        this.sunLight,
-        this.hemiLight,
-        this.skyUniforms,
-        this.village.waterUniforms,
-        this.village.windowGlowMat,
-        this.village.nightLights,
-        this.village.groundMat,
-        this.village.roadMat,
-        this.village.galiMat,
-        this.village.flags,
+        dt, this.elapsed, this.state.timeOfDay, this.state.weather, 0, 0, this.scene,
+        this.sunLight, this.hemiLight, this.skyUniforms, this.village.waterUniforms,
+        this.village.windowGlowMat, this.village.nightLights, this.village.groundMat,
+        this.village.roadMat, this.village.galiMat, this.village.flags,
       );
       this.village.updatePlots(this.world.plots, this.elapsed);
       this.renderer.render(this.scene, this.camera);
       return;
     }
 
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer -= dt;
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
     if (!this.paused) {
-      // Update busy action progress
+      this.combatCooldown = Math.max(0, this.combatCooldown - dt);
+
       if (this.busyAction) {
         this.busyAction.timer += dt;
         if (this.busyAction.timer >= this.busyAction.duration) {
@@ -1025,7 +1270,6 @@ export class GameEngine {
         }
       }
 
-      // Day-night clock progression
       this.state.timeOfDay += (dt / 26) * this.timeSpeed;
       if (this.state.timeOfDay >= 24) {
         this.state.timeOfDay -= 24;
@@ -1036,7 +1280,6 @@ export class GameEngine {
         this.audio.playRooster();
       }
 
-      // Auto weather cycle
       if (this.state.autoWeather) {
         this.weatherTimer -= dt;
         if (this.weatherTimer <= 0) {
@@ -1047,17 +1290,16 @@ export class GameEngine {
         }
       }
 
-      // Passive survival needs decay
-      const decayMult = this.player.isMoving ? 1.45 : 0.7;
-      this.state.stats.hunger -= dt * 0.22 * decayMult;
-      this.state.stats.thirst -= dt * 0.28 * decayMult;
-      this.state.stats.energy -= dt * (this.sprinting ? 0.45 : 0.16) * decayMult;
-      this.state.stats.bladder -= dt * 0.24; // gradual need for Shauch/Hagna!
-      if (this.state.stats.bladder < 18) this.state.stats.happiness -= dt * 0.4;
-      if (this.state.stats.hunger < 15) this.state.stats.health -= dt * 0.25;
+      // Passive needs + stamina regen
+      const decayMult = this.player.isMoving && !this.player.activeVehicle ? 1.4 : 0.7;
+      this.state.stats.hunger -= dt * 0.2 * decayMult;
+      this.state.stats.thirst -= dt * 0.26 * decayMult;
+      this.state.stats.energy -= dt * (this.sprinting ? 0.42 : 0.14) * decayMult;
+      this.state.stats.bladder -= dt * 0.22;
+      this.state.stats.stamina += dt * (this.player.isMoving ? 3.2 : 12.0);
       this.clampStats();
 
-      // Passive crop growth in daytime/rain
+      // Crops
       for (const p of this.world.plots) {
         if (p.owner === 'player' && (p.stage === 'sown' || p.stage === 'growing')) {
           if (this.state.weather === 'barish') p.watered = true;
@@ -1068,7 +1310,7 @@ export class GameEngine {
         }
       }
 
-      // Passive customer sales while Apni Dukan is Open!
+      // Auto dukan sales
       if (this.state.dukanOpen && this.state.dukanStock > 0) {
         this.dukanSaleTimer += dt;
         if (this.dukanSaleTimer >= 12) {
@@ -1078,68 +1320,113 @@ export class GameEngine {
           this.state.rupees += gain;
           this.state.dukanEarned += gain;
           this.showToast(`Apni Dukan pe bikri hui! +₹${gain}`, 'good');
+          this.checkMissionEvent('dukan_sell');
         }
       }
 
-      // Clear waypoint when arrived
+      // Animate Apna Ghar Hinged Door, Windows, Roof Cutaway & Ceiling Fan!
+      const inHome = this.world.isInsidePlayerHome(this.player.x, this.player.z);
+      if (inHome && !this.lastEnteredHome) {
+        this.lastEnteredHome = true;
+        this.checkMissionEvent('enter_home');
+      } else if (!inHome) {
+        this.lastEnteredHome = false;
+      }
+      this.village.homeDoorPivot.rotation.y = THREE.MathUtils.lerp(
+        this.village.homeDoorPivot.rotation.y,
+        this.state.doorOpen ? Math.PI * 0.54 : 0,
+        Math.min(1, dt * 8),
+      );
+      this.village.homeWinPivotL.rotation.y = THREE.MathUtils.lerp(
+        this.village.homeWinPivotL.rotation.y,
+        this.state.windowOpen ? -Math.PI * 0.58 : 0,
+        Math.min(1, dt * 8),
+      );
+      this.village.homeWinPivotR.rotation.y = THREE.MathUtils.lerp(
+        this.village.homeWinPivotR.rotation.y,
+        this.state.windowOpen ? Math.PI * 0.58 : 0,
+        Math.min(1, dt * 8),
+      );
+      this.village.homeRoofGroup.visible = !inHome;
+      this.village.ceilingFan.rotation.y += dt * 7.5;
+      this.village.homeInteriorLight.intensity = inHome || this.state.timeOfDay > 18 || this.state.timeOfDay < 6 ? 3.2 : 1.0;
+
+      // Toggle vehicle headlight beams based on night/rain/fog
+      const beamsOn = this.state.timeOfDay > 17.5 || this.state.timeOfDay < 6.5 || this.state.weather === 'barish' || this.state.weather === 'kohra';
+      this.village.vehicleMeshes.forEach((vm, id) => {
+        const beam = vm.getObjectByName('headlight_beam');
+        if (beam) beam.visible = beamsOn && (this.player.activeVehicle?.id === id || this.state.timeOfDay > 18.5);
+      });
+
+      // Akhara punching bag sway & impact ring fade
+      this.bagSwing *= Math.max(0, 1 - dt * 3.5);
+      this.village.sparringBag.rotation.z = Math.sin(this.elapsed * 14) * this.bagSwing * 0.42;
+      if (this.impactRingLife > 0) {
+        this.impactRingLife = Math.max(0, this.impactRingLife - dt * 3.0);
+        const s = 1 + (1 - this.impactRingLife) * 2.5;
+        this.village.impactRing.scale.set(s, s, s);
+        (this.village.impactRing.material as THREE.MeshBasicMaterial).opacity = this.impactRingLife * 0.85;
+      }
+
       if (this.waypoint && Math.hypot(this.waypoint.x - this.player.x, this.waypoint.z - this.player.z) < 4.5) {
         this.showToast(`Pahunch gaye: ${this.waypoint.label}!`, 'good');
         this.clearWaypoint();
       }
-
-      // Animate waypoint ring
       if (this.village.waypointMarker.visible) {
         this.village.waypointMarker.rotation.y += dt * 1.4;
       }
 
-      // Update player & footstep audio
+      // Player physics + surface-aware footsteps + engine audio
       const stage = getLifeStage(this.state.ageYears);
       this.player.update(
-        dt,
-        this.inputX,
-        this.inputY,
-        this.sprinting,
-        stage,
-        this.world,
-        this.camera,
-        true,
+        dt, this.elapsed, this.inputX, this.inputY, this.sprinting, stage,
+        this.world, this.camera, inHome, this.state.doorOpen, this.village.vehicleMeshes,
       );
-      if (this.player.isMoving && this.player.onGround) {
-        const road = this.world.isOnRoad(this.player.x, this.player.z);
-        this.audio.playFootstep(road === 'pakki' || road === 'gali', this.player.onBicycle);
+
+      this.currentSurface = this.world.getSurfaceAt(this.player.x, this.player.z, this.state.weather === 'barish');
+      if (this.player.activeVehicle) {
+        this.audio.updateEngine(this.player.activeVehicle.kind, this.player.activeVehicle.speed / this.player.activeVehicle.maxSpeed);
+      } else {
+        this.audio.updateEngine(null, 0);
+        if (this.player.isMoving && this.player.onGround) {
+          this.audio.playFootstep(this.currentSurface, this.sprinting || Math.hypot(this.inputX, this.inputY) > 0.85);
+        }
       }
 
-      // Update toast timer
       if (this.toast) {
         this.toast.timer -= dt;
         if (this.toast.timer <= 0) this.toast = null;
       }
 
-      // Update NPC crowd, weather, water & crops
-      this.npcs.update(dt, this.elapsed, this.state.timeOfDay, this.state.weather);
+      // Floating 3D popups lifetime
+      this.floatingList = this.floatingList.filter((f) => {
+        f.life -= dt;
+        f.wy += dt * 1.3;
+        return f.life > 0;
+      });
+
+      this.updateDogs(dt);
+      this.npcs.update(
+        dt, this.elapsed, this.state.timeOfDay, this.state.weather,
+        this.player.x, this.player.z, this.camera.position.x, this.camera.position.z,
+        (dmg, name) => {
+          this.state.stats.health = Math.max(10, this.state.stats.health - dmg);
+          this.player.camShake = 0.5;
+          this.audio.playPunchHit();
+          this.addPopup(`-${dmg}`, '#ef4444', this.player.x, 2.3, this.player.z);
+          this.showToast(`${name} ne mara! Mukka/Danda se jawab do!`, 'warn');
+        },
+      );
       this.weatherSys.update(
-        dt,
-        this.elapsed,
-        this.state.timeOfDay,
-        this.state.weather,
-        this.player.x,
-        this.player.z,
-        this.scene,
-        this.sunLight,
-        this.hemiLight,
-        this.skyUniforms,
-        this.village.waterUniforms,
-        this.village.windowGlowMat,
-        this.village.nightLights,
-        this.village.groundMat,
-        this.village.roadMat,
-        this.village.galiMat,
-        this.village.flags,
+        dt, this.elapsed, this.state.timeOfDay, this.state.weather,
+        this.player.x, this.player.z, this.scene,
+        this.sunLight, this.hemiLight, this.skyUniforms, this.village.waterUniforms,
+        this.village.windowGlowMat, this.village.nightLights, this.village.groundMat,
+        this.village.roadMat, this.village.galiMat, this.village.flags,
       );
       this.village.updatePlots(this.world.plots, this.elapsed);
-      this.audio.updateAmbience(this.state.timeOfDay, this.state.weather, this.elapsed);
+      this.audio.updateAmbience(this.state.timeOfDay, this.state.weather, this.elapsed, inHome);
 
-      // Periodic auto-save every 15s
       this.saveAccum += dt;
       if (this.saveAccum >= 15) {
         this.saveAccum = 0;
@@ -1149,9 +1436,8 @@ export class GameEngine {
 
     this.renderer.render(this.scene, this.camera);
 
-    // Emit throttled HUD snapshot (~10 Hz for smooth zero-jank UI!)
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.1) {
+    if (this.hudEmitAccum >= 0.08) {
       this.hudEmitAccum = 0;
       this.emitHud();
     }
@@ -1159,8 +1445,39 @@ export class GameEngine {
 
   private emitHud(): void {
     const stage = getLifeStage(this.state.ageYears);
-    const nearbyInteract = this.findNearestInteractable();
-    const nearbyNpc = nearbyInteract ? null : this.npcs.getNearestNPC(this.player.x, this.player.z, 4.6);
+    const nearVeh = this.player.activeVehicle ? null : this.findNearestVehicle(4.0);
+    const nearbyInteract: InteractableDef | null = nearVeh
+      ? {
+          id: `act_veh_${nearVeh.id}`,
+          label: `Drive ${nearVeh.name}`,
+          sublabel: `${nearVeh.plate} • Ride & Horn`,
+          icon: 'bike',
+          kind: 'vehicle',
+          x: nearVeh.x,
+          z: nearVeh.z,
+          radius: 4.5,
+          vehicleId: nearVeh.id,
+        }
+      : this.findNearestInteractable();
+    const nearbyNpc = nearbyInteract ? null : this.npcs.getNearestNPC(this.player.x, this.player.z, 4.9);
+    const curM = STORY_MISSIONS[this.state.currentMissionIdx] || null;
+    const inInterior = this.world.isInsidePlayerHome(this.player.x, this.player.z);
+
+    // Project floating damage / XP popups onto screen %
+    const floatingPopups: FloatingPopup[] = [];
+    for (const f of this.floatingList) {
+      const p = new THREE.Vector3(f.wx, f.wy, f.wz).project(this.camera);
+      if (p.z < 1) {
+        floatingPopups.push({
+          id: f.id,
+          text: f.text,
+          color: f.color,
+          sx: (p.x * 0.5 + 0.5) * 100,
+          sy: (-p.y * 0.5 + 0.5) * 100,
+          life: f.life,
+        });
+      }
+    }
 
     this.onHud({
       started: this.started,
@@ -1178,40 +1495,75 @@ export class GameEngine {
       weather: this.state.weather,
       weatherLabel: WEATHER_META[this.state.weather].short,
       rupees: this.state.rupees,
+      xp: this.state.xp,
+      level: this.state.level,
       houseLevel: this.state.houseLevel,
       married: this.state.married,
       spouseName: this.state.spouseName,
       childrenCount: this.state.childrenCount,
       hasCow: this.state.hasCow,
-      onBicycle: this.player.onBicycle,
+      hasDanda: this.state.hasDanda,
+      dandaEquipped: this.player.dandaEquipped,
+      onBicycle: this.player.activeVehicle?.kind === 'cycle',
       hasBicycle: this.state.hasBicycle,
+      activeVehicle: this.player.activeVehicle
+        ? {
+            id: this.player.activeVehicle.id,
+            kind: this.player.activeVehicle.kind,
+            name: this.player.activeVehicle.name,
+            plate: this.player.activeVehicle.plate,
+            speedKmh: Math.round(Math.abs(this.player.activeVehicle.speed) * 3.1),
+          }
+        : null,
+      inInterior,
+      doorOpen: this.state.doorOpen,
+      windowOpen: this.state.windowOpen,
       dukanOpen: this.state.dukanOpen,
       dukanStock: this.state.dukanStock,
       dukanEarned: this.state.dukanEarned,
       karma: this.state.karma,
       friendsMade: this.state.friendsMade,
       totalHarvests: this.state.totalHarvests,
+      badmashDefeated: this.state.badmashDefeated,
       houseCount: this.world.houses.length,
       npcCount: this.npcs.npcs.length,
       currentArea: this.world.getAreaName(this.player.x, this.player.z),
+      currentSurface: this.currentSurface,
       stats: { ...this.state.stats },
       inventory: { ...this.state.inventory },
       nearbyInteract,
       nearbyNpc,
+      nearbyBadmash: this.npcs.getNearestBadmash(this.player.x, this.player.z, 10),
       busyAction: this.busyAction
         ? { label: this.busyAction.label, progress: Math.min(1, this.busyAction.timer / this.busyAction.duration) }
         : null,
       toast: this.toast ? { id: this.toast.id, text: this.toast.text, tone: this.toast.tone } : null,
       memories: [...this.state.memories],
       waypoint: this.waypoint,
+      activeMission: curM
+        ? {
+            level: curM.level,
+            title: curM.title,
+            story: curM.story,
+            objective: curM.objective,
+            progress: this.state.missionProgress,
+            goal: curM.goal,
+            rewardRs: curM.rewardRs,
+            waypoint: curM.waypoint,
+          }
+        : null,
+      missionsDone: this.state.completedMissions.length,
+      totalMissions: STORY_MISSIONS.length,
       timeSpeed: this.timeSpeed,
       autoWeather: this.state.autoWeather,
       muted: this.state.muted,
+      speechEnabled: this.state.speechEnabled,
       fps: this.currentFps,
       playerX: this.player.x,
       playerZ: this.player.z,
       playerYaw: this.player.yaw,
       activeDialogue: this.activeDialogue,
+      floatingPopups,
       shopMode: this.shopMode,
       plots: this.world.plots,
     });
@@ -1220,6 +1572,7 @@ export class GameEngine {
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
+    this.audio.stopSpeech();
     this.renderer.dispose();
   }
 }

@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { LIFE_STAGE_META, POKHAR_CENTER, WORLD_HALF } from './constants';
-import type { LifeStage } from './types';
+import { animateBlink, animateMouthTalk, createHumanoidRig, type HumanoidRig } from './humanoidRig';
+import type { LifeStage, VehicleDef } from './types';
 import type { WorldData } from './worldData';
-import { buildBicycleMesh } from './villageBuilder';
 
 export class PlayerController {
   public readonly group = new THREE.Group();
+  public readonly rig: HumanoidRig;
   public x: number;
   public z: number;
   public y = 0;
@@ -13,25 +14,21 @@ export class PlayerController {
   public yaw = Math.PI;
   public camYaw = Math.PI;
   public camPitch = 0.34;
-  public camDist = 11.5;
+  public camDist = 11.2;
   public onGround = true;
   public isMoving = false;
-  public onBicycle = false;
   public isBusy = false;
+  public activeVehicle: VehicleDef | null = null;
+  public dandaEquipped = false;
+  public talking = false;
 
-  private head: THREE.Mesh;
-  private hair: THREE.Mesh;
-  private torso: THREE.Mesh;
-  private armL: THREE.Mesh;
-  private armR: THREE.Mesh;
-  private legL: THREE.Mesh;
-  private legR: THREE.Mesh;
-  private cane: THREE.Mesh;
-  private ridingBike: THREE.Group;
-  private skinMat: THREE.MeshStandardMaterial;
-  private hairMat: THREE.MeshStandardMaterial;
-  private topMat: THREE.MeshStandardMaterial;
-  private bottomMat: THREE.MeshStandardMaterial;
+  // Combat & camera feel
+  private attackKind: 'none' | 'punch' | 'danda' = 'none';
+  private attackTimer = 0;
+  private attackDuration = 0.28;
+  private comboStep = 0;
+  public camShake = 0;
+  private manualCamCooldown = 0;
   private animPhase = 0;
   private currentStage: LifeStage | null = null;
   private radius = 0.48;
@@ -40,50 +37,13 @@ export class PlayerController {
     this.x = startX;
     this.z = startZ;
 
-    this.skinMat = new THREE.MeshStandardMaterial({ color: 0x9c6644, roughness: 0.78 });
-    this.hairMat = new THREE.MeshStandardMaterial({ color: 0x1b1715, roughness: 0.9 });
-    this.topMat = new THREE.MeshStandardMaterial({ color: 0xd96b27, roughness: 0.8 });
-    this.bottomMat = new THREE.MeshStandardMaterial({ color: 0x3b4d63, roughness: 0.85 });
-
-    this.torso = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.74, 0.32), this.topMat);
-    this.torso.position.y = 1.05;
-    this.torso.castShadow = true;
-
-    this.head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), this.skinMat);
-    this.head.position.y = 1.66;
-    this.head.castShadow = true;
-
-    this.hair = new THREE.Mesh(new THREE.SphereGeometry(0.255, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), this.hairMat);
-    this.hair.position.y = 1.68;
-
-    const armGeo = new THREE.BoxGeometry(0.16, 0.62, 0.16);
-    this.armL = new THREE.Mesh(armGeo, this.topMat);
-    this.armL.position.set(0.38, 1.06, 0);
-    this.armL.castShadow = true;
-    this.armR = new THREE.Mesh(armGeo, this.topMat);
-    this.armR.position.set(-0.38, 1.06, 0);
-    this.armR.castShadow = true;
-
-    const legGeo = new THREE.BoxGeometry(0.19, 0.68, 0.19);
-    this.legL = new THREE.Mesh(legGeo, this.bottomMat);
-    this.legL.position.set(0.15, 0.36, 0);
-    this.legL.castShadow = true;
-    this.legR = new THREE.Mesh(legGeo, this.bottomMat);
-    this.legR.position.set(-0.15, 0.36, 0);
-    this.legR.castShadow = true;
-
-    // Walking cane for Budhapa (old age)
-    this.cane = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025, 0.03, 0.95, 6),
-      new THREE.MeshStandardMaterial({ color: '#5c3c24', roughness: 0.8 }),
-    );
-    this.cane.position.set(-0.46, 0.48, 0.2);
-    this.cane.visible = false;
-
-    this.ridingBike = buildBicycleMesh();
-    this.ridingBike.visible = false;
-
-    this.group.add(this.torso, this.head, this.hair, this.armL, this.armR, this.legL, this.legR, this.cane, this.ridingBike);
+    this.rig = createHumanoidRig({
+      skin: 0x9e6744,
+      top: 0xe06a24,
+      bottom: 0x2f435a,
+      gamcha: 0xd93829,
+    });
+    this.group.add(this.rig.root);
     this.group.position.set(this.x, this.y, this.z);
     this.applyStage('jawani');
   }
@@ -92,182 +52,294 @@ export class PlayerController {
     if (this.currentStage === stage) return;
     this.currentStage = stage;
     const meta = LIFE_STAGE_META[stage];
-    this.group.scale.setScalar(meta.heightScale);
+    this.rig.root.scale.setScalar(meta.heightScale);
     if (stage === 'bachpan') {
-      this.hairMat.color.setHex(0x1a1513);
-      this.topMat.color.setHex(0x3a86b8); // village school shirt
-      this.bottomMat.color.setHex(0x2f3c4f);
-      this.cane.visible = false;
+      this.rig.hairMat.color.setHex(0x1a1513);
+      this.rig.topMat.color.setHex(0x3a86b8);
+      this.rig.bottomMat.color.setHex(0x2f3c4f);
+      this.rig.gamchaMesh.visible = false;
     } else if (stage === 'jawani') {
-      this.hairMat.color.setHex(0x181312);
-      this.topMat.color.setHex(0xe06a24); // warm terracotta-saffron kurta
-      this.bottomMat.color.setHex(0x30475e);
-      this.cane.visible = false;
+      this.rig.hairMat.color.setHex(0x181312);
+      this.rig.topMat.color.setHex(0xe06a24);
+      this.rig.bottomMat.color.setHex(0x30475e);
+      this.rig.gamchaMesh.visible = true;
     } else if (stage === 'grihastha') {
-      this.hairMat.color.setHex(0x26211e);
-      this.topMat.color.setHex(0xf2e8cf); // crisp cream kurta
-      this.bottomMat.color.setHex(0x4b5563);
-      this.cane.visible = false;
+      this.rig.hairMat.color.setHex(0x26211e);
+      this.rig.topMat.color.setHex(0xf2e8cf);
+      this.rig.bottomMat.color.setHex(0x4b5563);
+      this.rig.gamchaMesh.visible = true;
     } else {
-      this.hairMat.color.setHex(0xc9ced4); // silver-grey elder hair!
-      this.topMat.color.setHex(0xf5f0e1);
-      this.bottomMat.color.setHex(0xe2d8c5); // classic dhoti tone
-      this.cane.visible = true;
+      this.rig.hairMat.color.setHex(0xc9ced4);
+      this.rig.topMat.color.setHex(0xf5f0e1);
+      this.rig.bottomMat.color.setHex(0xe2d8c5);
+      this.rig.gamchaMesh.visible = true;
     }
   }
 
+  public markManualCamera(): void {
+    this.manualCamCooldown = 1.6;
+  }
+
   public jump(): void {
-    if (this.onGround && !this.isBusy && !this.onBicycle) {
-      this.vy = 6.8;
+    if (this.onGround && !this.isBusy && !this.activeVehicle) {
+      this.vy = 6.9;
       this.onGround = false;
     }
   }
 
+  public startAttack(kind: 'punch' | 'danda'): void {
+    this.attackKind = kind;
+    this.attackDuration = kind === 'danda' ? 0.36 : 0.24;
+    this.attackTimer = this.attackDuration;
+    this.comboStep = (this.comboStep + 1) % 3;
+    if (kind === 'danda') this.dandaEquipped = true;
+  }
+
   public update(
     dt: number,
-    inputX: number, // -1..1 screen right
-    inputY: number, // -1..1 screen forward (positive = forward)
+    elapsed: number,
+    inputX: number,
+    inputY: number,
     sprinting: boolean,
     stage: LifeStage,
     world: WorldData,
     camera: THREE.PerspectiveCamera,
-    camFollow: boolean,
+    inInterior: boolean,
+    doorOpen: boolean,
+    vehicleMeshes: Map<string, THREE.Group>,
   ): void {
     this.applyStage(stage);
-    this.ridingBike.visible = this.onBicycle;
-    this.cane.visible = stage === 'budhapa' && !this.onBicycle;
+    this.manualCamCooldown = Math.max(0, this.manualCamCooldown - dt);
+    this.camShake = Math.max(0, this.camShake - dt * 2.8);
 
     const meta = LIFE_STAGE_META[stage];
     const mag = Math.hypot(inputX, inputY);
     this.isMoving = mag > 0.08 && !this.isBusy;
 
-    if (this.isMoving) {
-      // Camera-relative movement direction
-      const fwdX = -Math.sin(this.camYaw);
-      const fwdZ = -Math.cos(this.camYaw);
-      const rightX = Math.cos(this.camYaw);
-      const rightZ = -Math.sin(this.camYaw);
+    let speedNorm = 0;
 
-      const moveX = rightX * inputX + fwdX * inputY;
-      const moveZ = rightZ * inputX + fwdZ * inputY;
-      const norm = Math.hypot(moveX, moveZ) || 1;
-      const dirX = moveX / norm;
-      const dirZ = moveZ / norm;
+    if (this.activeVehicle && !this.isBusy) {
+      // VEHICLE DRIVING PHYSICS (acceleration, coasting drag, braking, lean-into-turns!)
+      const v = this.activeVehicle;
+      const throttle = Math.abs(inputY) > 0.06 ? inputY : 0;
+      const steer = Math.abs(inputX) > 0.06 ? inputX : 0;
 
-      const baseSpeed = this.onBicycle ? 12.6 : sprinting || mag > 0.88 ? 8.2 : 5.1;
-      const spd = baseSpeed * (this.onBicycle ? Math.max(0.85, meta.speedMult) : meta.speedMult) * Math.min(1, mag);
+      if (throttle > 0) {
+        v.speed += v.accel * throttle * dt;
+      } else if (throttle < 0) {
+        v.speed += (v.speed > 0.5 ? v.accel * 1.9 : v.accel * 0.6) * throttle * dt;
+      } else {
+        // Rolling resistance drag
+        v.speed *= Math.max(0, 1 - dt * 2.4);
+        if (Math.abs(v.speed) < 0.08) v.speed = 0;
+      }
+      v.speed = THREE.MathUtils.clamp(v.speed, -v.maxSpeed * 0.35, v.maxSpeed);
 
-      const nextX = this.x + dirX * spd * dt;
-      const nextZ = this.z + dirZ * spd * dt;
-      const resolved = this.resolveCollisions(nextX, nextZ, world);
-      this.x = resolved.x;
-      this.z = resolved.z;
-
-      const targetYaw = Math.atan2(dirX, dirZ);
-      let diff = targetYaw - this.yaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      this.yaw += diff * Math.min(1, dt * 12);
-
-      // Gentle camera follow alignment when running forward
-      if (camFollow && Math.abs(inputX) > 0.35 && inputY > 0.25) {
-        this.camYaw -= inputX * dt * 1.15;
+      if (Math.abs(v.speed) > 0.25) {
+        const dirSign = v.speed >= 0 ? 1 : -1;
+        v.yaw -= steer * v.turnRate * dirSign * Math.min(1, Math.abs(v.speed) / 4.5) * dt;
       }
 
-      this.animPhase += dt * (this.onBicycle ? 10 : spd * 1.85);
-    }
-
-    // Gravity & jump arc
-    if (!this.onGround) {
-      this.vy -= 18 * dt;
-      this.y += this.vy * dt;
-      if (this.y <= 0) {
-        this.y = 0;
-        this.vy = 0;
-        this.onGround = true;
+      const vx = Math.sin(v.yaw) * v.speed * dt;
+      const vz = Math.cos(v.yaw) * v.speed * dt;
+      const next = this.resolveCollisions(v.x + vx, v.z + vz, world, doorOpen, v.kind === 'tractor' ? 1.25 : 0.85);
+      if (Math.hypot(next.x - (v.x + vx), next.z - (v.z + vz)) > 0.04) {
+        v.speed *= 0.35; // gentle bump slow-down
       }
-    }
+      v.x = next.x;
+      v.z = next.z;
+      this.x = v.x;
+      this.z = v.z;
+      this.yaw = v.yaw;
+      speedNorm = Math.abs(v.speed) / v.maxSpeed;
+      this.isMoving = Math.abs(v.speed) > 0.3;
 
-    // Character animation
-    if (this.onBicycle) {
-      this.torso.position.y = 1.32;
-      this.torso.rotation.x = 0.22;
-      this.head.position.set(0, 1.9, 0.12);
-      this.hair.position.set(0, 1.92, 0.12);
-      this.armL.position.set(0.32, 1.3, 0.28);
-      this.armR.position.set(-0.32, 1.3, 0.28);
-      this.armL.rotation.x = -0.9;
-      this.armR.rotation.x = -0.9;
-      this.legL.position.set(0.15, 0.72 + Math.sin(this.animPhase) * 0.12, -0.05);
-      this.legR.position.set(-0.15, 0.72 - Math.sin(this.animPhase) * 0.12, -0.05);
-      this.legL.rotation.x = Math.cos(this.animPhase) * 0.35;
-      this.legR.rotation.x = -Math.cos(this.animPhase) * 0.35;
+      // Update vehicle 3D transform + lean + suspension bump + wheel spin!
+      const vm = vehicleMeshes.get(v.id);
+      if (vm) {
+        const onRoad = world.isOnRoad(v.x, v.z);
+        const bump = this.isMoving ? Math.sin(elapsed * 22) * (onRoad === 'pakki' ? 0.01 : onRoad === 'gali' ? 0.032 : 0.048) * speedNorm : 0;
+        vm.position.set(v.x, bump, v.z);
+        vm.rotation.y = v.yaw;
+        // Lean cycle & motorcycle cleanly into turns!
+        const leanTarget = v.kind === 'cycle' || v.kind === 'bike' ? -steer * 0.22 * speedNorm : 0;
+        vm.rotation.z = THREE.MathUtils.lerp(vm.rotation.z, leanTarget, Math.min(1, dt * 8));
+        vm.children.forEach((ch) => {
+          if (ch.name === 'wheel_f' || ch.name === 'wheel_r') {
+            ch.rotation.x += v.speed * dt * 2.2;
+          }
+        });
+      }
+
+      // Smooth chase camera follows vehicle!
+      if (this.manualCamCooldown <= 0 && Math.abs(v.speed) > 0.8) {
+        const desiredCam = v.yaw + Math.PI;
+        let diff = desiredCam - this.camYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.camYaw += diff * Math.min(1, dt * 3.8);
+      }
+
+      // Seated driver pose
+      this.rig.bodyGroup.position.y = v.kind === 'tractor' ? 1.55 : v.kind === 'auto' ? 1.05 : 1.08;
+      this.rig.bodyGroup.rotation.x = v.kind === 'bike' ? 0.25 : 0.08;
+      this.rig.legLPivot.rotation.x = -1.1;
+      this.rig.legRPivot.rotation.x = -1.1;
+      this.rig.kneeLPivot.rotation.x = 1.1;
+      this.rig.kneeRPivot.rotation.x = 1.1;
+      this.rig.armLPivot.rotation.x = -0.95;
+      this.rig.armRPivot.rotation.x = -0.95;
+      this.rig.dandaMesh.visible = false;
+      this.rig.caneMesh.visible = false;
     } else {
-      const swing = this.isMoving ? Math.sin(this.animPhase) * 0.58 : 0;
-      const bob = this.isMoving ? Math.abs(Math.sin(this.animPhase)) * 0.065 : Math.sin(performance.now() * 0.0025) * 0.015;
-      const hunch = stage === 'budhapa' ? 0.12 : 0;
-      this.torso.position.y = 1.05 + bob;
-      this.torso.rotation.x = hunch;
-      this.head.position.set(0, 1.66 + bob, hunch * 0.45);
-      this.hair.position.set(0, 1.68 + bob, hunch * 0.45);
-      this.armL.position.set(0.38, 1.06 + bob, 0);
-      this.armR.position.set(-0.38, 1.06 + bob, 0);
-      this.armL.rotation.x = -swing;
-      this.armR.rotation.x = stage === 'budhapa' ? -0.35 : swing;
-      this.legL.position.set(0.15, 0.36, 0);
-      this.legR.position.set(-0.15, 0.36, 0);
-      this.legL.rotation.x = swing;
-      this.legR.rotation.x = -swing;
+      // ON-FOOT MOVEMENT
+      if (this.isMoving) {
+        const fwdX = -Math.sin(this.camYaw);
+        const fwdZ = -Math.cos(this.camYaw);
+        const rightX = Math.cos(this.camYaw);
+        const rightZ = -Math.sin(this.camYaw);
+
+        const moveX = rightX * inputX + fwdX * inputY;
+        const moveZ = rightZ * inputX + fwdZ * inputY;
+        const norm = Math.hypot(moveX, moveZ) || 1;
+        const dirX = moveX / norm;
+        const dirZ = moveZ / norm;
+
+        const baseSpeed = sprinting || mag > 0.88 ? 8.3 : 5.1;
+        const spd = baseSpeed * meta.speedMult * Math.min(1, mag);
+
+        const resolved = this.resolveCollisions(this.x + dirX * spd * dt, this.z + dirZ * spd * dt, world, doorOpen, this.radius);
+        this.x = resolved.x;
+        this.z = resolved.z;
+
+        const targetYaw = Math.atan2(dirX, dirZ);
+        let diff = targetYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * Math.min(1, dt * 13);
+
+        // Auto chase camera follows gently behind player when running forward!
+        if (this.manualCamCooldown <= 0 && Math.abs(inputX) > 0.25 && inputY > 0.15) {
+          this.camYaw -= inputX * dt * 1.45;
+        }
+        this.animPhase += dt * spd * 1.95;
+      }
+
+      // Gravity & jump
+      if (!this.onGround) {
+        this.vy -= 18 * dt;
+        this.y += this.vy * dt;
+        if (this.y <= 0) {
+          this.y = 0;
+          this.vy = 0;
+          this.onGround = true;
+        }
+      }
+
+      // Sculpted Humonoid Walk + Combat Animations!
+      const sw = this.isMoving ? Math.sin(this.animPhase) * 0.62 : 0;
+      const bob = this.isMoving ? Math.abs(Math.sin(this.animPhase)) * 0.06 : Math.sin(elapsed * 2.5) * 0.012;
+      const hunch = stage === 'budhapa' ? 0.14 : 0;
+      this.rig.bodyGroup.position.y = 0.88 + bob;
+      this.rig.bodyGroup.rotation.x = this.isMoving ? (sprinting ? 0.14 : 0.06) + hunch : hunch;
+      this.rig.bodyGroup.rotation.y = 0;
+
+      this.rig.legLPivot.rotation.x = sw;
+      this.rig.legRPivot.rotation.x = -sw;
+      this.rig.kneeLPivot.rotation.x = sw > 0 ? sw * 0.55 : 0;
+      this.rig.kneeRPivot.rotation.x = -sw > 0 ? -sw * 0.55 : 0;
+
+      this.rig.dandaMesh.visible = this.dandaEquipped;
+      this.rig.caneMesh.visible = stage === 'budhapa' && !this.dandaEquipped;
+
+      if (this.attackTimer > 0) {
+        this.attackTimer -= dt;
+        const p = 1 - Math.max(0, this.attackTimer / this.attackDuration);
+        const snap = Math.sin(p * Math.PI);
+        if (this.attackKind === 'punch') {
+          const isLeft = this.comboStep === 1;
+          this.rig.bodyGroup.rotation.y = (isLeft ? -0.35 : 0.35) * snap;
+          if (isLeft) {
+            this.rig.armLPivot.rotation.x = -1.65 * snap;
+            this.rig.armRPivot.rotation.x = -0.35;
+          } else {
+            this.rig.armRPivot.rotation.x = -1.65 * snap;
+            this.rig.armLPivot.rotation.x = -0.35;
+          }
+        } else {
+          // Wide Bamboo Danda sweep!
+          this.rig.bodyGroup.rotation.y = (p - 0.5) * 1.4;
+          this.rig.armRPivot.rotation.x = -1.35;
+          this.rig.armRPivot.rotation.z = -(p - 0.5) * 1.9;
+        }
+      } else {
+        this.attackKind = 'none';
+        this.rig.armRPivot.rotation.z = 0;
+        this.rig.armLPivot.rotation.x = stage === 'budhapa' && !this.dandaEquipped ? -0.3 : -sw * 0.85;
+        this.rig.armRPivot.rotation.x = this.dandaEquipped ? -0.52 : sw * 0.85;
+      }
     }
+
+    animateBlink(this.rig, elapsed, 0.5);
+    animateMouthTalk(this.rig, this.talking, elapsed);
 
     this.group.position.set(this.x, this.y, this.z);
     this.group.rotation.y = this.yaw;
 
-    // Smooth third-person orbit camera
-    const targetLook = new THREE.Vector3(this.x, this.y + (this.onBicycle ? 1.85 : 1.55), this.z);
-    const camX = targetLook.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * this.camDist;
-    const camY = Math.max(1.25, targetLook.y + Math.sin(this.camPitch) * this.camDist);
-    const camZ = targetLook.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * this.camDist;
+    // Smart dynamic FOV kick when speeding on motorcycle/auto/tractor!
+    const targetFov = this.activeVehicle ? 58 + speedNorm * 10 : inInterior ? 54 : 58;
+    if (Math.abs(camera.fov - targetFov) > 0.1) {
+      camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6));
+      camera.updateProjectionMatrix();
+    }
 
-    camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 10));
+    // Dynamic chase camera distance & interior cutaway elevation
+    const useDist = inInterior ? 9.0 : this.activeVehicle ? this.camDist + 2.4 : this.camDist;
+    const usePitch = inInterior ? 0.68 : this.camPitch;
+    const targetLook = new THREE.Vector3(this.x, this.y + (this.activeVehicle ? 1.8 : 1.48), this.z);
+    const shakeX = (Math.random() - 0.5) * this.camShake * 0.55;
+    const shakeY = (Math.random() - 0.5) * this.camShake * 0.45;
+
+    const camX = targetLook.x + Math.sin(this.camYaw) * Math.cos(usePitch) * useDist + shakeX;
+    const camY = Math.max(1.25, targetLook.y + Math.sin(usePitch) * useDist + shakeY);
+    const camZ = targetLook.z + Math.cos(this.camYaw) * Math.cos(usePitch) * useDist;
+
+    camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 9));
     camera.lookAt(targetLook);
   }
 
-  private resolveCollisions(nx: number, nz: number, world: WorldData): { x: number; z: number } {
+  private resolveCollisions(nx: number, nz: number, world: WorldData, doorOpen: boolean, rad: number): { x: number; z: number } {
     let x = Math.max(-WORLD_HALF + 8, Math.min(WORLD_HALF - 8, nx));
     let z = Math.max(-WORLD_HALF + 8, Math.min(WORLD_HALF - 8, nz));
-    const r = this.radius;
 
-    // Solid AABB push-out against all 108 houses & landmarks
     for (const b of world.collidersBox) {
+      if (b.kind === 'door' && doorOpen) continue; // Walk RIGHT THROUGH open door!
       const closestX = Math.max(b.minX, Math.min(x, b.maxX));
       const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
       const dx = x - closestX;
       const dz = z - closestZ;
       const d2 = dx * dx + dz * dz;
-      if (d2 < r * r) {
+      if (d2 < rad * rad) {
         if (d2 > 0.00001) {
           const d = Math.sqrt(d2);
-          x += (dx / d) * (r - d);
-          z += (dz / d) * (r - d);
+          x += (dx / d) * (rad - d);
+          z += (dz / d) * (rad - d);
         } else {
-          // Inside box fallback: eject along shortest axis
           const dl = Math.abs(x - b.minX);
           const dr = Math.abs(b.maxX - x);
           const dt = Math.abs(z - b.minZ);
           const db = Math.abs(b.maxZ - z);
           const m = Math.min(dl, dr, dt, db);
-          if (m === dl) x = b.minX - r;
-          else if (m === dr) x = b.maxX + r;
-          else if (m === dt) z = b.minZ - r;
-          else z = b.maxZ + r;
+          if (m === dl) x = b.minX - rad;
+          else if (m === dr) x = b.maxX + rad;
+          else if (m === dt) z = b.minZ - rad;
+          else z = b.maxZ + rad;
         }
       }
     }
 
-    // Circle colliders (trees, poles, handpumps)
     for (const c of world.collidersCircle) {
-      const minD = r + c.r;
+      const minD = rad + c.r;
       const dx = x - c.x;
       const dz = z - c.z;
       const d2 = dx * dx + dz * dz;
@@ -278,7 +350,6 @@ export class PlayerController {
       }
     }
 
-    // Prevent walking deep into Khalilpura Pokhar (allow wading along shallow ghat edge!)
     const pdx = (x - POKHAR_CENTER.x) / (POKHAR_CENTER.rx - 2.6);
     const pdz = (z - POKHAR_CENTER.z) / (POKHAR_CENTER.rz - 2.6);
     const pNorm = pdx * pdx + pdz * pdz;

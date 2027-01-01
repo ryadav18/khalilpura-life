@@ -1,49 +1,35 @@
-# Khalilpura: Zindagi (खलीलपुरा: ज़िंदगी)
+# Khalilpura: Zindagi v2.0.0 (खलीलपुरा: ज़िंदगी)
 
-**An Open-World 3D Human Life Journey Game** set in **Khalilpura village, Arwal district, Bihar, India (PIN 804426)** — built for **Android (APK via Capacitor + GitHub Actions)** and mobile/desktop WebGL2!
+**Open-World 3D Human Life Journey & Action Game** set in **Khalilpura village, Arwal district, Bihar, India (PIN 804426)** — built for **Android APK (Capacitor 7 + GitHub Actions)** and WebGL2!
 
 ![Khalilpura Title Art](public/splash.jpg)
 
-## Features
+## Direct Android APK Download
 
-- **Authentic Khalilpura (Arwal, Bihar) 3D Village**:
-  - **108 houses** across `Purab Tola`, `Paschim Tola`, `Mandir Gali`, `Masjid Gali`, `Kisan Gali`, `Pokhar Gali`, `Dakshin Tola Gali`, `Main Pakki Sadak`, and `Vidyalaya Marg`
-  - **Real landmarks**: **Samudayik Bhawan Khalilpura (Booth 024)**, **Prathamik Vidyalaya** (+ Gully Cricket pitch!), **Devi Asthan Mandir**, **Khalilpura Masjid**, **Chai & Kirana Bazar**, **Apni Dukan**, **Bhagwati Petroleum (NH Link • BR-56 Auto)**, **Khalilpura Pokhar (Pond Ghat)**, **Swachh Shauchalaya**, **Khet Kinara**, **8 Handpumps (Chapa-kal)**, and **Peepal Chabutra**
-- **340 Living Villagers (Instanced 3D Crowd)**:
-  - Daily schedules: kids → school, farmers → khet, shopkeepers → bazar, elders → chowk/peepal, evening gatherings at Pokhar/Mandir/Masjid, returning home at night or monsoon rain!
-  - Walk up and talk (`Baat Karo`) to make friends & unlock memories!
-- **Full Human Life Journey (Bachpan → Jawani → Grihastha → Budhapa)**:
-  - **Bachpan (6–15 yrs)**: Study at Vidyalaya, play Gully Cricket, eat Maa ka Litti-Chokha
-  - **Jawani (16–28 yrs)**: Farm khet, ride **Hero Cycle** (`Tring-Tring!` bell), work at Bhagwati Petroleum, run Apni Dukan, **Shaadi** milestone
-  - **Grihastha (29–55 yrs)**: Expand farming & auto-earning Dukan business, raise kids, care for **Desi Gaay**, upgrade **Apna Ghar** (`Level 1 Brick-Khaprail → Level 2 Pakka Terrace → Level 3 2-Story Solar Villa`)
-  - **Budhapa (56–80+ yrs)**: Silver hair & walking cane, share wisdom at Peepal Chabutra, complete life summary & launch **Next Generation (`Nayi Peedhi`)**!
-- **All Daily Human Survival Needs**:
-  - **Khana (Hunger)**: Litti-Chokha, Dal-Bhaat, Samosa, Kulhad Chai, Sattu Sharbat, Jalebi
-  - **Sona (Sleep)**: Charpai at home advances to next morning + rooster crow + crops grow + age progresses
-  - **Pyaas / Safai (Water & Hygiene)**: Drink & wash at 8 Chapa-kal handpumps or bathe at Pokhar Ghat
-  - **Shauch / Hagna (Toilet)**: Home Shauchalaya, Community Shauchalaya (`Booth 024`), or open **Khet Kinara** (wash hands at Chapa-kal after!)
-- **Dynamic Lighting, Reflections, Collisions & Weather (Mausam)**:
-  - **Custom GLSL Sky Dome**: Subah (dawn), Dopahar (noon), Shaam (fiery golden hour), Raat (moonlight, twinkling stars, glowing house windows, street bulbs, fireflies/jugnu!)
-  - **Custom GLSL Pokhar Water Reflections**: Live ripples, Fresnel sky/cloud reflection, sun/moon glint, warm night ghat diya shimmer
-  - **5 Weather Modes**: **Dhoop (Sunny)**, **Badal (Cloudy)**, **Barish (Monsoon Rain with wet-ground specular reflections, lightning & thunder!)**, **Kohra (Winter Fog)**, **Aandhi (Dust Breeze)**
-  - **Solid Collisions** against all 108 houses, landmarks, walls, trees, poles, handpumps, and deep pond water
-- **Mobile-First Controls & Offline Web Audio**:
-  - Left thumb **Virtual Joystick**, right screen **Touch Orbit Camera + Pinch Zoom**, dynamic **Context Action Button**, **Cycle / Bell / Jump**, interactive **Mini-Map & Full Village Map** (tap-to-waypoint GPS beam or Fast Travel!)
-  - **100% Offline** procedural PBR textures & synthesized ambient audio (birds, crickets, rain, thunder, footsteps, cycle bell, temple bell, rooster, coins, water splash!)
+- **Latest Direct APK:** https://github.com/ryadav18/khalilpura-life/releases/download/latest/Khalilpura-Life-debug.apk
+- **Releases Page:** https://github.com/ryadav18/khalilpura-life/releases/tag/latest
 
-## Mobile se GitHub Repo se APK Kaise Banayein / Download Karein
+## What's New in v2.0.0
 
-1. Open this repository on GitHub → go to the **Actions** tab.
-2. Click the latest **Build Android APK** workflow run (or tap **Run workflow** manually).
-3. Scroll down to **Artifacts** and download **`Khalilpura-Life-Android-APK`**.
-4. Unzip it on your phone → tap **`Khalilpura-Life-debug.apk`** → allow "Install unknown apps" → install & play offline!
+### User-Requested Upgrades
+1. **Realistic 3D Sculpted Characters + Smart Chase Camera + True Multi-Touch + Drivable Vehicles**:
+   - Sculpted multi-joint `HumanoidRig` (neck, sculpted head, ears, nose, brows, blinking eyes, **animated lip-sync talking mouth**, gamcha scarf, articulated arms/elbows/legs/knees/shoes) for player, 6 closest villagers, and Badmash fighters.
+   - True independent multi-touch (`joyTouchId` + `camTouchId` + 2-finger pinch zoom) so left-thumb joystick and right-thumb camera orbit work simultaneously!
+   - Smooth auto-follow chase camera with dynamic FOV kick & interior elevation.
+   - **4 Drivable BR-56 Vehicles**: **Hero Cycle**, **Splendor Bike (`BR-56 D 4426`)**, **Auto-Rickshaw (`BR-56 PA 0248`)**, and **Kisan Tractor (`BR-56 T 8044`)** with horns, leaning turns, suspension bounce & night headlight beams!
+2. **10-Level Story & Missions (`Khalilpura Ki Kahani`)**:
+   - Level-by-level storyline with live Mission Tracker card, progress counter, GPS waypoints, XP/Level-Up & ₹ rewards (`Subah Ki Shuruat` → `Khalilpura Se Pehchan` → `Chai` → `Apna Ghar Darwaza` → `BR-56 Safar` → `Vidya Aur Khel` → `Kisan Ki Mehnat` → `Apni Dukan` → `Khalilpura Ki Raksha` → `Gaon Ka Gaurav`).
+3. **Openable Doors, Windows & Walkable Furnished Interior**:
+   - `Apna Ghar` has hollow walls, a real hinged swinging front **Darwaza** & twin wooden **Khidki** shutters, cutaway roof when inside, terracotta floor, charpai bed + quilt, kitchen chulha + brass matka, wooden table, steel trunk, glowing bulb & spinning ceiling fan!
+4. **Action / Fight System (`Mukka` & `Danda`)**:
+   - 3-hit **Mukka (Punch)** combo & wide **Bamboo Danda (Lathi)** sweep with hit-stop freeze, camera shake, impact ring, floating damage popups, **Akhara training punching sack**, and **3 Badmash fighters** (`Kallu Badmash`, `Bittu Dada`, `Munna Rangbaaz`) with HP bars & victory ₹ drops!
+5. **Talking Voice Dialogue + 5-Surface Realistic Footsteps**:
+   - Villagers speak aloud using device Web Speech TTS (`hi-IN`/`en-IN` preferred!) synced with typewriter text streaming, lip-sync jaw movement & a mute/voice toggle.
+   - Distinct realistic footstep audio for **pakki concrete road**, **brick kharanja gali**, **alluvial soil**, **grass**, **water puddles/ghat splash**, and **home interior echo** — plus vehicle engine synthesis!
 
-## Local Development
-
-```bash
-npm install
-npm run dev        # local browser preview
-npm run build      # production TypeScript + Vite build
-npm run cap:sync   # copy dist/ into android/
-npm run cap:apk    # build android/app/build/outputs/apk/debug/app-debug.apk
-```
+### Bonus v2.0.0 Features Added
+6. **Dynamic Vehicle Headlight Beams** (automatically light up road/fog at Shaam/Raat/Barish/Kohra) + **Spinning Ceiling Fan & Interior Ambient Glow**.
+7. **Realistic Physics Upgrades**: Vehicle acceleration/coasting/braking, cycle/bike lean into turns, terrain suspension bob, dynamic FOV kick when speeding, hit-stop micro-freeze & screen shake.
+8. **Akhara Training, Stamina System & Floating 3D-Projected Popups** (`-32 DANDA!`, `+8 XP`, `MISSION DONE! +₹80`).
+9. **Living Village Fauna**: 4 roaming street dogs (`Moti`, `Shiro`, `Kali`, `Sheru`) with wagging tails & barking, plus close-up villagers waving & turning to look at you!
+10. **Upgraded v2.0.0 Mobile HUD & Android Versioning**: Speedometer pill, Badmash HP bar, Vehicle/Badmash markers on Minimap & Full Map, Voice toggle, and `versionCode 2 / versionName "2.0.0"`.

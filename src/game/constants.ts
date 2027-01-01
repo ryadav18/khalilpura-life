@@ -110,6 +110,7 @@ export const KIRANA_ITEMS = [
   { id: 'chaiPackets', name: 'Dukan Chai & Ration (+6)', price: 60, desc: '+6 stock to sell in Apni Dukan' },
   { id: 'cow', name: 'Buy Desi Gaay (Cow)', price: 650, desc: 'Daily fresh milk & ₹ income at home!' },
   { id: 'cycle', name: 'Buy Hero Cycle', price: 320, desc: 'Ride fast through Khalilpura galis!' },
+  { id: 'danda', name: 'Strong Bamboo Danda (Lathi)', price: 110, desc: 'Action combat stick (+Damage & Reach!)' },
 ];
 
 export const TOLA_NAMES = [

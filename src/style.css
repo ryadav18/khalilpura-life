@@ -935,16 +935,159 @@ body,
   color: #1c1008;
 }
 
+/* v2.0.0 Mission Tracker, Combat, Speedo, Popups & Voice */
+.popup-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+  overflow: hidden;
+}
+
+.float-pop {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-weight: 900;
+  font-size: 14px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+}
+
+.mission-pill {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(31, 20, 12, 0.82);
+  border: 1px solid rgba(244, 185, 66, 0.45);
+  color: var(--cream);
+  cursor: pointer;
+  max-width: 245px;
+}
+
+.mission-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mission-copy strong {
+  font-size: 10px;
+  color: var(--gold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mission-copy span {
+  font-size: 9px;
+  color: var(--cream);
+  opacity: 0.9;
+  line-height: 1.2;
+}
+
+.speedo-pill {
+  padding: 4px 12px;
+  border-radius: 99px;
+  background: rgba(16, 40, 56, 0.88);
+  border: 1px solid #38bdf8;
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.badmash-bar {
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: rgba(45, 12, 12, 0.9);
+  border: 1px solid #ef4444;
+  min-width: 190px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.bm-track {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.2);
+  margin-top: 3px;
+  overflow: hidden;
+}
+
+.bm-track i {
+  display: block;
+  height: 100%;
+  background: #ef4444;
+  transition: width 0.12s;
+}
+
+.combat-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.ctrl-round.combat {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(52, 20, 14, 0.86);
+}
+
+.ctrl-round.combat.active {
+  background: rgba(239, 68, 68, 0.4);
+  border-color: #fca5a5;
+}
+
+.icon-btn.active-chip {
+  background: rgba(244, 185, 66, 0.28);
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.shop-row.mission-cur {
+  border-color: var(--gold);
+  background: rgba(244, 185, 66, 0.14);
+}
+
+.shop-row.mission-done {
+  opacity: 0.72;
+}
+
+.act-sub {
+  max-width: 92px;
+  padding: 0 4px;
+}
+
+.place-list::-webkit-scrollbar,
+.modal-card::-webkit-scrollbar {
+  width: 6px;
+}
+.place-list::-webkit-scrollbar-track,
+.modal-card::-webkit-scrollbar-track {
+  background: rgba(255, 244, 223, 0.06);
+  border-radius: 6px;
+}
+.place-list::-webkit-scrollbar-thumb,
+.modal-card::-webkit-scrollbar-thumb {
+  background: rgba(244, 185, 66, 0.45);
+  border-radius: 6px;
+}
+
 /* Portrait phone polish */
 @media (max-width: 640px) and (orientation: portrait) {
   .hud-tc {
-    top: 132px;
+    top: 168px;
   }
   .controls-br {
     flex-direction: column-reverse;
     align-items: flex-end;
   }
-  .secondary-btns {
+  .secondary-btns,
+  .combat-col {
     flex-direction: row;
   }
 }

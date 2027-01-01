@@ -8,6 +8,10 @@ export type CropType = 'dhaan' | 'gehun' | 'sarson' | 'makka';
 
 export type CropStage = 'fallow' | 'plowed' | 'sown' | 'growing' | 'ready';
 
+export type VehicleKind = 'cycle' | 'bike' | 'auto' | 'tractor';
+
+export type GroundSurface = 'pakki' | 'gali' | 'soil' | 'grass' | 'water' | 'interior';
+
 export interface ColliderBox {
   id: string;
   minX: number;
@@ -15,7 +19,7 @@ export interface ColliderBox {
   minZ: number;
   maxZ: number;
   height: number;
-  kind: 'house' | 'wall' | 'landmark' | 'fence' | 'shop';
+  kind: 'house' | 'wall' | 'landmark' | 'fence' | 'shop' | 'door';
 }
 
 export interface ColliderCircle {
@@ -34,7 +38,7 @@ export interface HouseDef {
   w: number;
   d: number;
   h: number;
-  rotation: number; // 0, Math.PI/2, Math.PI, -Math.PI/2
+  rotation: number;
   style: HouseStyle;
   wallColor: string;
   trimColor: string;
@@ -73,8 +77,23 @@ export interface FarmPlotDef {
   owner: 'player' | 'village';
   crop: CropType;
   stage: CropStage;
-  growth: number; // 0..1
+  growth: number;
   watered: boolean;
+}
+
+export interface VehicleDef {
+  id: string;
+  kind: VehicleKind;
+  name: string;
+  plate: string;
+  x: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  maxSpeed: number;
+  accel: number;
+  turnRate: number;
+  color: number;
 }
 
 export interface InteractableDef {
@@ -101,12 +120,17 @@ export interface InteractableDef {
     | 'petrol'
     | 'chabutra'
     | 'cycle'
+    | 'vehicle'
     | 'cow'
-    | 'upgrade_home';
+    | 'upgrade_home'
+    | 'door_toggle'
+    | 'window_toggle'
+    | 'sparring';
   x: number;
   z: number;
   radius: number;
   plotId?: string;
+  vehicleId?: string;
 }
 
 export interface VillagerNPC {
@@ -136,15 +160,71 @@ export interface VillagerNPC {
   friendship: number;
 }
 
+export interface BadmashNPC {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  homeX: number;
+  homeZ: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  staggerTimer: number;
+  attackCooldown: number;
+  defeated: boolean;
+  respawnTimer: number;
+  phase: number;
+  hitFlash: number;
+}
+
+export interface DogNPC {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  homeX: number;
+  homeZ: number;
+  targetX: number;
+  targetZ: number;
+  yaw: number;
+  phase: number;
+  color: number;
+  waitTimer: number;
+}
+
+export interface MissionDef {
+  id: string;
+  level: number;
+  title: string;
+  story: string;
+  objective: string;
+  eventKey: string;
+  goal: number;
+  rewardRs: number;
+  rewardXp: number;
+  waypoint: { x: number; z: number; label: string };
+}
+
+export interface FloatingPopup {
+  id: number;
+  text: string;
+  color: string;
+  sx: number; // screen % 0..100
+  sy: number; // screen % 0..100
+  life: number;
+}
+
 export interface GameStats {
-  hunger: number;    // 0..100 (100 = full)
-  energy: number;    // 0..100 (100 = rested)
-  thirst: number;    // 0..100 (100 = hydrated)
-  hygiene: number;   // 0..100 (100 = clean)
-  bladder: number;   // 0..100 (100 = comfortable, 0 = urgent shauch!)
-  happiness: number; // 0..100
-  health: number;    // 0..100
-  education: number; // 0..100
+  hunger: number;
+  energy: number;
+  thirst: number;
+  hygiene: number;
+  bladder: number;
+  happiness: number;
+  health: number;
+  education: number;
+  stamina: number;
 }
 
 export interface Inventory {
@@ -166,12 +246,15 @@ export interface SaveData {
   ageYears: number;
   ageFraction: number;
   day: number;
-  timeOfDay: number; // 0..24
+  timeOfDay: number;
   weather: WeatherType;
   rupees: number;
-  houseLevel: number; // 1 = kachcha-brick, 2 = pakka, 3 = 2-story terrace
+  xp: number;
+  level: number;
+  houseLevel: number;
   hasBicycle: boolean;
   hasCow: boolean;
+  hasDanda: boolean;
   married: boolean;
   spouseName: string;
   childrenCount: number;
@@ -181,6 +264,13 @@ export interface SaveData {
   karma: number;
   friendsMade: number;
   totalHarvests: number;
+  badmashDefeated: number;
+  doorOpen: boolean;
+  windowOpen: boolean;
+  speechEnabled: boolean;
+  currentMissionIdx: number;
+  missionProgress: number;
+  completedMissions: string[];
   stats: GameStats;
   inventory: Inventory;
   plots: Array<{ id: string; crop: CropType; stage: CropStage; growth: number; watered: boolean }>;
@@ -206,38 +296,63 @@ export interface HudSnapshot {
   weather: WeatherType;
   weatherLabel: string;
   rupees: number;
+  xp: number;
+  level: number;
   houseLevel: number;
   married: boolean;
   spouseName: string;
   childrenCount: number;
   hasCow: boolean;
+  hasDanda: boolean;
+  dandaEquipped: boolean;
   onBicycle: boolean;
   hasBicycle: boolean;
+  activeVehicle: { id: string; kind: VehicleKind; name: string; plate: string; speedKmh: number } | null;
+  inInterior: boolean;
+  doorOpen: boolean;
+  windowOpen: boolean;
   dukanOpen: boolean;
   dukanStock: number;
   dukanEarned: number;
   karma: number;
   friendsMade: number;
   totalHarvests: number;
+  badmashDefeated: number;
   houseCount: number;
   npcCount: number;
   currentArea: string;
+  currentSurface: GroundSurface;
   stats: GameStats;
   inventory: Inventory;
   nearbyInteract: InteractableDef | null;
   nearbyNpc: VillagerNPC | null;
+  nearbyBadmash: { name: string; hp: number; maxHp: number } | null;
   busyAction: { label: string; progress: number } | null;
   toast: { id: number; text: string; tone: 'info' | 'good' | 'warn' | 'funny' } | null;
   memories: string[];
   waypoint: { x: number; z: number; label: string } | null;
+  activeMission: {
+    level: number;
+    title: string;
+    story: string;
+    objective: string;
+    progress: number;
+    goal: number;
+    rewardRs: number;
+    waypoint: { x: number; z: number; label: string };
+  } | null;
+  missionsDone: number;
+  totalMissions: number;
   timeSpeed: number;
   autoWeather: boolean;
   muted: boolean;
+  speechEnabled: boolean;
   fps: number;
   playerX: number;
   playerZ: number;
   playerYaw: number;
-  activeDialogue: { npcName: string; role: string; text: string; friendship: number } | null;
-  shopMode: 'chai' | 'kirana' | 'dukan_manage' | 'farm_seed' | 'life_panel' | 'map' | 'mausam' | null;
+  activeDialogue: { npcName: string; role: string; text: string; friendship: number; seq: number } | null;
+  floatingPopups: FloatingPopup[];
+  shopMode: 'chai' | 'kirana' | 'dukan_manage' | 'farm_seed' | 'life_panel' | 'map' | 'mausam' | 'missions' | null;
   plots: FarmPlotDef[];
 }
