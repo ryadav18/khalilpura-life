@@ -1,3 +1,5 @@
+import type { GameSettings, HeadlightMode } from './settings';
+
 export type LifeStage = 'bachpan' | 'jawani' | 'grihastha' | 'budhapa';
 
 export type WeatherType = 'dhoop' | 'badal' | 'barish' | 'kohra' | 'aandhi';
@@ -176,6 +178,7 @@ export interface BadmashNPC {
   attackCooldown: number;
   windupTimer: number;
   defeated: boolean;
+  koTimer?: number;
   respawnTimer: number;
   phase: number;
   hitFlash: number;
@@ -282,6 +285,20 @@ export interface SaveData {
   memories: string[];
   autoWeather: boolean;
   muted: boolean;
+  settings?: GameSettings;
+}
+
+export interface DistressEvent {
+  id: string;
+  badmashId: string;
+  badmashName: string;
+  messengerId: number;
+  messengerName: string;
+  locationName: string;
+  x: number;
+  z: number;
+  phase: 'running' | 'reported' | 'resolved';
+  rewardRs: number;
 }
 
 export interface HudSnapshot {
@@ -312,6 +329,9 @@ export interface HudSnapshot {
   onBicycle: boolean;
   hasBicycle: boolean;
   activeVehicle: { id: string; kind: VehicleKind; name: string; plate: string; speedKmh: number } | null;
+  boostFuel: number;
+  boosting: boolean;
+  headlightMode: HeadlightMode;
   inInterior: boolean;
   doorOpen: boolean;
   windowOpen: boolean;
@@ -334,6 +354,7 @@ export interface HudSnapshot {
   damageFlash: number;
   blocking: boolean;
   storyCutIn: { level: number; title: string; story: string } | null;
+  activeDistress: DistressEvent | null;
   busyAction: { label: string; progress: number } | null;
   toast: { id: number; text: string; tone: 'info' | 'good' | 'warn' | 'funny' } | null;
   memories: string[];
@@ -360,6 +381,7 @@ export interface HudSnapshot {
   playerYaw: number;
   activeDialogue: { npcName: string; role: string; text: string; friendship: number; seq: number } | null;
   floatingPopups: FloatingPopup[];
-  shopMode: 'chai' | 'kirana' | 'dukan_manage' | 'farm_seed' | 'life_panel' | 'map' | 'mausam' | 'missions' | null;
+  settings: GameSettings;
+  shopMode: 'chai' | 'kirana' | 'dukan_manage' | 'farm_seed' | 'life_panel' | 'map' | 'mausam' | 'missions' | 'settings' | null;
   plots: FarmPlotDef[];
 }

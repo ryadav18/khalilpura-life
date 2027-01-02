@@ -28,6 +28,8 @@ export interface BuiltVillage {
   sparringBag: THREE.Mesh;
   dukanOpenSign: THREE.Mesh;
   waypointMarker: THREE.Group;
+  alertBeacon: THREE.Group;
+  messengerBeacon: THREE.Group;
   smokeSources: THREE.Vector3[];
   impactRing: THREE.Mesh;
   updateHouseLevel: (level: number) => void;
@@ -82,14 +84,14 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   const woodMat = new THREE.MeshStandardMaterial({ color: '#6b472d', roughness: 0.88 });
   const tankMat = new THREE.MeshStandardMaterial({ color: '#1b1d20', roughness: 0.42, metalness: 0.1 });
 
-  // Ground plane
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), groundMat);
+  // Ground plane expanded for 640m x 640m Khalilpura open world!
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(760, 760), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   root.add(ground);
 
   const rim = new THREE.Mesh(
-    new THREE.RingGeometry(218, 260, 48),
+    new THREE.RingGeometry(305, 385, 56),
     new THREE.MeshStandardMaterial({ color: '#567536', roughness: 0.95 }),
   );
   rim.rotation.x = -Math.PI / 2;
@@ -785,6 +787,39 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   waypointMarker.add(ring, beam);
   root.add(waypointMarker);
 
+  // Distress Alert Beacon (pulsing red ring above harassing Badmash!)
+  const alertBeacon = new THREE.Group();
+  alertBeacon.visible = false;
+  const aRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.1, 1.55, 24),
+    new THREE.MeshBasicMaterial({ color: '#ef4444', side: THREE.DoubleSide, transparent: true, opacity: 0.92 }),
+  );
+  aRing.rotation.x = -Math.PI / 2;
+  aRing.position.y = 0.24;
+  const aBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 0.55, 22, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false }),
+  );
+  aBeam.position.y = 11;
+  alertBeacon.add(aRing, aBeam);
+  root.add(alertBeacon);
+
+  // Messenger Beacon (spinning golden exclamation above villager running to alert you!)
+  const messengerBeacon = new THREE.Group();
+  messengerBeacon.visible = false;
+  const mDot = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.24, 0),
+    new THREE.MeshBasicMaterial({ color: '#facc15' }),
+  );
+  mDot.position.y = 2.7;
+  const mBar = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.55, 0.14),
+    new THREE.MeshBasicMaterial({ color: '#ef4444' }),
+  );
+  mBar.position.y = 3.25;
+  messengerBeacon.add(mDot, mBar);
+  root.add(messengerBeacon);
+
   // Combat / Water splash expanding ring FX
   const impactRing = new THREE.Mesh(
     new THREE.RingGeometry(0.3, 0.75, 20),
@@ -817,6 +852,8 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     sparringBag,
     dukanOpenSign,
     waypointMarker,
+    alertBeacon,
+    messengerBeacon,
     smokeSources,
     impactRing,
     updateHouseLevel,
@@ -1209,20 +1246,31 @@ export function buildVehicleMesh(v: VehicleDef): THREE.Group {
     return wg;
   };
 
-  const addHeadlightCone = (y: number, z: number) => {
+  const addHeadlightCone = (y: number, z: number, wide = 1.9, len = 10.5) => {
     const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.12, 12), chromeMat);
     bezel.rotation.x = Math.PI / 2;
     bezel.position.set(0, y, z - 0.03);
     const lens = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), headMat);
     lens.position.set(0, y, z + 0.02);
+    lens.name = 'headlight_lens';
+    // Tilted gently downward so beam touches the pakki road ahead instead of floating flat in mid-air!
     const beam = new THREE.Mesh(
-      new THREE.ConeGeometry(1.85, 10.0, 14, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffeeb3, transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false }),
+      new THREE.ConeGeometry(wide, len, 14, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffeeb3, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }),
     );
-    beam.rotation.x = -Math.PI / 2;
-    beam.position.set(0, y - 0.18, z + 5.0);
+    beam.rotation.x = -Math.PI / 2 + 0.13;
+    beam.position.set(0, y - 0.42, z + len * 0.48);
     beam.name = 'headlight_beam';
-    g.add(bezel, lens, beam);
+    // Soft warm light splash right on the road surface ahead
+    const glow = new THREE.Mesh(
+      new THREE.CircleGeometry(wide * 1.15, 16),
+      new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.22, depthWrite: false }),
+    );
+    glow.rotation.x = -Math.PI / 2;
+    glow.scale.set(1.0, 2.2, 1.0);
+    glow.position.set(0, 0.09, z + len * 0.56);
+    glow.name = 'headlight_glow';
+    g.add(bezel, lens, beam, glow);
   };
 
   const addPlate = (text: string, x: number, y: number, z: number, rotY = Math.PI, bg = '#facc15') => {
@@ -1273,6 +1321,7 @@ export function buildVehicleMesh(v: VehicleDef): THREE.Group {
     const mgR = mgF.clone();
     mgR.position.z = -0.62;
     g.add(fw, rw, topTube, downTube, seatTube, fork, seat, handle, basket, carrier, mgF, mgR);
+    addHeadlightCone(0.95, 0.78, 1.2, 6.5);
   } else if (v.kind === 'bike') {
     // Sleek Realistic Red-Black Splendor Commuter Motorcycle!
     const fw = makeWheel(0.37, 0.16, 0x94a3b8);
@@ -1329,11 +1378,11 @@ export function buildVehicleMesh(v: VehicleDef): THREE.Group {
     tailLight.position.set(0, 0.83, -0.94);
     tailLight.name = 'brake_light';
     g.add(fw, rw, tank, cowl, engine, seat, rearGrab, visor, handle, exhaust, mudF, tailLight);
-    addHeadlightCone(1.06, 0.76);
+    addHeadlightCone(1.06, 0.76, 1.85, 11.5);
     addPlate('BR-56 D 4426', 0, 0.65, -0.98, Math.PI, '#f8fafc');
     addPlate('BR-56 D 4426', 0, 0.88, 0.74, 0, '#f8fafc');
   } else if (v.kind === 'auto') {
-    // Detailed Green-Yellow Bihar BR-56 Auto-Rickshaw (Tempo)!
+    // Detailed Green-Yellow Bihar BR-56 Auto-Rickshaw (Tempo) with proper driver seat & taller roof!
     const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf4c400, roughness: 0.38, metalness: 0.15 });
     const canopyMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.78 });
     const base = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.76, 2.75), bodyMat);
@@ -1343,24 +1392,35 @@ export function buildVehicleMesh(v: VehicleDef): THREE.Group {
     stripe.position.y = 0.86;
     const nose = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.72, 0.56), bodyMat);
     nose.position.set(0, 0.72, 1.28);
+    // Front driver seat + handlebar steering column!
+    const driverSeat = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.44), seatMat);
+    driverSeat.position.set(0, 0.88, 0.34);
+    const driverBack = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.42, 0.08), seatMat);
+    driverBack.position.set(0, 1.12, 0.14);
+    const autoCol = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.56, 6), blackGlossMat);
+    autoCol.position.set(0, 1.04, 0.96);
+    autoCol.rotation.x = 0.2;
+    const autoHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.68, 8), chromeMat);
+    autoHandle.rotation.z = Math.PI / 2;
+    autoHandle.position.set(0, 1.32, 0.9);
     // Windshield frame + tinted glass
     const glass = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.36, 0.68),
-      new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.62, roughness: 0.08, metalness: 0.3 }),
+      new THREE.PlaneGeometry(1.38, 0.76),
+      new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.52, roughness: 0.08, metalness: 0.3 }),
     );
-    glass.position.set(0, 1.48, 1.08);
-    glass.rotation.x = -0.18;
-    // Rounded arched roof canopy + vertical pillars
-    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.84, 2.35, 12, 1, false, 0, Math.PI), canopyMat);
+    glass.position.set(0, 1.56, 1.08);
+    glass.rotation.x = -0.15;
+    // Taller arched roof canopy + vertical pillars so driver's head sits cleanly inside!
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.84, 2.38, 12, 1, false, 0, Math.PI), canopyMat);
     roof.rotation.z = Math.PI / 2;
     roof.rotation.y = Math.PI / 2;
-    roof.scale.set(1, 0.48, 1);
-    roof.position.set(0, 1.84, -0.16);
+    roof.scale.set(1, 0.52, 1);
+    roof.position.set(0, 2.08, -0.14);
     roof.castShadow = true;
     for (const px of [-0.72, 0.72]) {
       for (const pz of [0.92, -0.15, -1.25]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.92, 6), blackGlossMat);
-        post.position.set(px, 1.48, pz);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.18, 6), blackGlossMat);
+        post.position.set(px, 1.6, pz);
         g.add(post);
       }
     }
@@ -1384,8 +1444,8 @@ export function buildVehicleMesh(v: VehicleDef): THREE.Group {
     tL.name = 'brake_light';
     const tR = tL.clone();
     tR.position.x = 0.56;
-    g.add(base, stripe, nose, glass, roof, bench, spare, fw, rwl, rwr, tL, tR);
-    addHeadlightCone(0.84, 1.58);
+    g.add(base, stripe, nose, driverSeat, driverBack, autoCol, autoHandle, glass, roof, bench, spare, fw, rwl, rwr, tL, tR);
+    addHeadlightCone(0.84, 1.58, 2.2, 12.0);
     addPlate('BR-56 PA 0248', 0, 0.48, -1.42, Math.PI, '#facc15');
     addPlate('BR-56 PA 0248', 0, 0.46, 1.58, 0, '#facc15');
   } else {
@@ -1436,7 +1496,7 @@ export function buildVehicleMesh(v: VehicleDef): THREE.Group {
     const tR = tL.clone();
     tR.position.x = 0.92;
     g.add(bonnet, grille, engineBlock, cabBase, exhaust, cap, seat, steerCol, steerWheel, rwl, rwr, fwl, fwr, tL, tR);
-    addHeadlightCone(1.22, 1.66);
+    addHeadlightCone(1.22, 1.66, 2.4, 13.0);
     addPlate('BR-56 T 8044', 0, 1.0, -1.44, Math.PI, '#facc15');
   }
   return g;

@@ -59,13 +59,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          NOTES="Direct Android APK download for **Khalilpura: Zindagi v3.0.0** (Arwal, Bihar — PIN 804426). Close shoulder-height camera (zoom removed), upgraded realistic BR-56 vehicles with pleasant engine/horn sounds, 12-chapter dramatic story with full start-to-end farming (Plow → Sow → Water → Harvest), attacking enemies & Boss Sheru Pehalwan, solid physical collisions/knockback, red damage vignette, Block (Bachao) stance, Quick Heal, story cut-ins, NPC dodge & horn scatter, dust/spark FX, painted BR-56 plates & brake lights!"
+          NOTES="Direct Android APK download for **Khalilpura: Zindagi v4.0.0** (Arwal, Bihar — PIN 804426). 640m expanded open village, Graphics modes (Smooth/Balanced/Ultra/Ultra Extreme), 7 FPS caps (Battery 24 to Ultra Extreme 120), 5 Color modes, Village Distress Rescue events (villager runs to report Badmash!), 3-hit Mukka/Laat/Lathi & mid-air Jump-Slam combat with KO fall animation, exact per-vehicle seating & Auto driver bench/taller roof, fixed downward headlight beams + SpotLight + AUTO/LOW/HIGH/OFF modes, dedicated Driving Panel (Left/Right/Gas/Brake/Boost + sensitivity), tire dust & Nitro exhaust trails, speed-lines FX, overhead alert beacons & interactive drag-and-drop Custom Button Layout Editor!"
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest Khalilpura-Life-debug.apk --clobber
-            gh release edit latest --title "Khalilpura: Zindagi v3.0.0 (Android APK)" --notes "$NOTES"
+            gh release edit latest --title "Khalilpura: Zindagi v4.0.0 (Android APK)" --notes "$NOTES"
           else
             gh release create latest Khalilpura-Life-debug.apk \
-              --title "Khalilpura: Zindagi v3.0.0 (Android APK)" \
+              --title "Khalilpura: Zindagi v4.0.0 (Android APK)" \
               --notes "$NOTES" \
               --latest
           fi

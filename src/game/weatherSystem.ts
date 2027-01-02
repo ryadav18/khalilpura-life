@@ -9,6 +9,7 @@ export class WeatherSystem {
   public readonly group = new THREE.Group();
   private rainLines: THREE.LineSegments;
   private rainCount = 900;
+  private activeRainCount = 900;
   private rainPos: Float32Array;
   private dustPoints: THREE.Points;
   private dustPos: Float32Array;
@@ -20,6 +21,11 @@ export class WeatherSystem {
   private smokeSources: THREE.Vector3[];
   private birds: THREE.Mesh[] = [];
   private lightningFlash = 0;
+
+  public setRainCap(count: number): void {
+    this.activeRainCount = Math.min(this.rainCount, Math.max(120, count));
+    this.rainLines.geometry.setDrawRange(0, this.activeRainCount * 2);
+  }
 
   constructor(smokeSources: THREE.Vector3[]) {
     this.smokeSources = smokeSources;

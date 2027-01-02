@@ -1,6 +1,19 @@
 import { CHAI_MENU, CROP_META, KIRANA_ITEMS, LIFE_STAGE_META, POKHAR_CENTER, WEATHER_META, WORLD_HALF } from '../game/constants';
 import type { GameEngine } from '../game/gameEngine';
 import { STORY_MISSIONS } from '../game/missions';
+import {
+  BUTTON_LABELS,
+  COLOR_PRESETS,
+  FPS_PRESETS,
+  GRAPHICS_PRESETS,
+  type ButtonLayoutItem,
+  type ColorMode,
+  type CustomizableBtnId,
+  type FpsMode,
+  type GameSettings,
+  type GraphicsMode,
+  type HeadlightMode,
+} from '../game/settings';
 import type { CropType, HudSnapshot, WeatherType } from '../game/types';
 import { ICONS } from './icons';
 
@@ -12,14 +25,30 @@ export class VillageHUD {
   private lastSnap: HudSnapshot | null = null;
   private lastModalKey = '';
   private titleName = 'Raju Yadav';
+  private settingsTab: 'graphics' | 'fps' | 'driving' | 'controls' = 'graphics';
 
-  // TRUE independent multi-touch state (joystick + camera look simultaneously — zoom removed!)
+  // TRUE independent multi-touch state (joystick + camera look + driving pedals work simultaneously!)
   private joyTouchId: number | null = null;
   private joyOrigin = { x: 0, y: 0 };
   private camTouchId: number | null = null;
   private camLast = { x: 0, y: 0 };
   private keys = new Set<string>();
   private mouseDrag = false;
+
+  // Dedicated Driving Panel state
+  private driveLeft = false;
+  private driveRight = false;
+  private driveGas = false;
+  private driveBrake = false;
+  private driveBoost = false;
+  private driveActivePointers = new Map<number, 'left' | 'right' | 'gas' | 'brake' | 'boost'>();
+
+  // Interactive Custom Button Layout Editor state
+  private editingLayout = false;
+  private draftLayout: Partial<Record<CustomizableBtnId, ButtonLayoutItem>> = {};
+  private selectedBtnId: CustomizableBtnId = 'action';
+  private dragBtn: { id: CustomizableBtnId; startX: number; startY: number; origDx: number; origDy: number } | null = null;
+  private lastAppliedLayoutKey = '';
 
   // Typewriter voice dialogue state
   private lastDlgSeq = -1;
@@ -38,10 +67,10 @@ export class VillageHUD {
         <div class="title-bg" style="background-image:url('./splash.jpg')"></div>
         <div class="title-scrim"></div>
         <div class="title-card">
-          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v3.0.0</div>
+          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v4.0.0</div>
           <h1>Khalilpura: <span>Zindagi</span></h1>
           <p class="title-sub">
-            Action & Realism Update — <b>Close Shoulder Camera</b>, <b>BR-56 Realistic Vehicles</b>, <b>12-Chapter Story + Full Kheti</b>, <b>Attacking Enemies & Boss Sheru</b> & <b>Solid Collisions!</b>
+            Open-World Realism Update — <b>640m Wide Village</b>, <b>Smooth → Ultra Extreme Graphics</b>, <b>Up to 120 FPS & 5 Colors</b>, <b>Dedicated Driving Panel & Boost</b>, <b>Laat / Mukka / Lathi Combat</b> & <b>Custom Buttons!</b>
           </p>
           <div class="title-name-row">
             <label for="player-name-input">Aapka Naam</label>
@@ -52,12 +81,12 @@ export class VillageHUD {
             <button id="btn-new-life" class="btn-primary">Nayi Zindagi Shuru</button>
           </div>
           <div class="title-chips">
-            <span>108 Houses</span>
-            <span>340 Villagers</span>
-            <span>Boss Sheru Pehalwan</span>
-            <span>12 Story Chapters</span>
-            <span>BR-56 Realistic</span>
-            <span>Full Collisions</span>
+            <span>640m Open World</span>
+            <span>Ultra Extreme • 120 FPS</span>
+            <span>5 Color Modes</span>
+            <span>Custom Buttons</span>
+            <span>Drive Panel + Boost</span>
+            <span>Rescue Events</span>
           </div>
         </div>
       </div>
@@ -66,8 +95,9 @@ export class VillageHUD {
         <!-- Multi-touch camera look layer -->
         <div id="cam-zone" class="cam-zone"></div>
 
-        <!-- Red screen damage vignette flash -->
+        <!-- Red damage vignette & Boost speed-lines -->
         <div id="damage-vignette" class="damage-vignette"></div>
+        <div id="speed-lines" class="speed-lines"></div>
 
         <!-- Floating 3D-projected Damage / XP / ₹ Popups -->
         <div id="popup-layer" class="popup-layer"></div>
@@ -79,7 +109,7 @@ export class VillageHUD {
           <div class="sci-text" id="sci-story">Story line</div>
         </div>
 
-        <!-- Top Left: Profile, Needs & Mission Tracker -->
+        <!-- Top Left: Sleek Open-UI Profile, Needs & Mission Pill -->
         <div class="hud-tl">
           <div class="profile-pill" id="btn-open-life" role="button" aria-label="Life panel">
             <div class="avatar-dot" id="hud-stage-badge">L1</div>
@@ -110,7 +140,7 @@ export class VillageHUD {
           </button>
         </div>
 
-        <!-- Top Center: Clock, Weather, Speedo & Toast -->
+        <!-- Top Center: Clock, Weather, Speedo, Boss Bar & Distress Rescue Alert -->
         <div class="hud-tc">
           <div class="clock-pill" id="btn-open-mausam" role="button" aria-label="Time and weather">
             <span id="hud-w-icon" class="mini-icon">${ICONS.sun}</span>
@@ -118,6 +148,10 @@ export class VillageHUD {
             <span id="hud-weather-tag" class="w-tag">Sunny</span>
           </div>
           <div id="hud-speedo" class="speedo-pill" style="display:none">0 km/h</div>
+          <div id="hud-distress-pill" class="distress-pill" style="display:none" role="button">
+            <span class="mini-icon">${ICONS.alert}</span>
+            <span id="distress-text">BACHAO!</span>
+          </div>
           <div id="hud-badmash-bar" class="badmash-bar" style="display:none">
             <span id="bm-name">Kallu Badmash</span>
             <div class="bm-track"><i id="bm-fill"></i></div>
@@ -128,13 +162,15 @@ export class VillageHUD {
           </div>
         </div>
 
+        <!-- Toast pinned safely at bottom-center -->
         <div id="hud-toast" class="hud-toast" style="display:none"></div>
 
-        <!-- Top Right: Audio/Voice/Life/Pause + Minimap -->
+        <!-- Top Right: Audio/Voice/Settings/Life/Pause + Minimap + Live Preset Badge -->
         <div class="hud-tr">
           <div class="tr-btns">
             <button id="btn-speech" class="icon-btn" title="Voice Dialogue ON/OFF">${ICONS.mic}</button>
             <button id="btn-mute" class="icon-btn" title="Audio Mute">${ICONS.volume}</button>
+            <button id="btn-settings" class="icon-btn accent-gear" title="Graphics, FPS, Color & Buttons">${ICONS.gear}</button>
             <button id="btn-life-quick" class="icon-btn" title="Zindagi & Family">${ICONS.user}</button>
             <button id="btn-pause" class="icon-btn" title="Pause">${ICONS.pause}</button>
           </div>
@@ -142,7 +178,7 @@ export class VillageHUD {
             <canvas id="minimap-canvas" width="128" height="128"></canvas>
             <div class="minimap-label">${ICONS.map} Map</div>
           </div>
-          <div class="fps-tag" id="hud-fps">108 Ghar • 340 Log</div>
+          <div class="fps-tag" id="hud-fps">Ultra • 60 FPS</div>
         </div>
 
         <!-- Busy Progress Bar -->
@@ -163,30 +199,70 @@ export class VillageHUD {
           <div class="dlg-foot">Dosti: <b id="dlg-friend">25%</b> • <span id="dlg-speak-ind">Bol rahe hain...</span></div>
         </div>
 
-        <!-- Bottom Left: Multi-touch Virtual Joystick -->
-        <div id="joy-zone" class="joy-zone">
+        <!-- Bottom Left: Multi-touch Virtual Joystick (draggable!) -->
+        <div id="joy-zone" class="joy-zone cust-btn" data-ctrl="joy">
           <div class="joy-base" id="joy-base">
             <div class="joy-knob" id="joy-knob"></div>
           </div>
         </div>
 
-        <!-- Bottom Right: Combat (Danda/Mukka/Block), Vehicle (Ride/Horn), Jump & Context Action -->
-        <div class="controls-br">
+        <!-- Bottom Right: On-Foot Combat (Danda/Mukka/Laat/Block), Vehicle, Jump & Action -->
+        <div class="controls-br" id="foot-controls">
           <div class="combat-col" id="combat-col">
-            <button id="btn-danda" class="ctrl-round combat" title="Danda Stick (K)">${ICONS.stick}<span>Danda</span></button>
-            <button id="btn-punch" class="ctrl-round combat" title="Mukka Punch (J)">${ICONS.fist}<span>Mukka</span></button>
-            <button id="btn-block" class="ctrl-round guard" title="Bachao / Block (Q or L)">${ICONS.shield}<span>Bachao</span></button>
+            <button id="btn-danda" class="ctrl-round combat cust-btn" data-ctrl="danda" title="Lathi / Danda (K)">${ICONS.stick}<span>Danda</span></button>
+            <button id="btn-punch" class="ctrl-round combat cust-btn" data-ctrl="punch" title="Mukka 3-Hit Combo (J)">${ICONS.fist}<span>Mukka</span></button>
+            <button id="btn-kick" class="ctrl-round combat cust-btn" data-ctrl="kick" title="Laat / Kick (U)">${ICONS.kick}<span>Laat</span></button>
+            <button id="btn-block" class="ctrl-round guard cust-btn" data-ctrl="block" title="Bachao / Block (Q or L)">${ICONS.shield}<span>Bachao</span></button>
           </div>
           <div class="secondary-btns">
-            <button id="btn-cycle" class="ctrl-round" title="Ride / Exit Vehicle (F)">${ICONS.bike}<span id="lbl-veh">Ride</span></button>
-            <button id="btn-bell" class="ctrl-round" title="Horn / Bell (B)">${ICONS.bell}<span id="lbl-horn">Horn</span></button>
-            <button id="btn-jump" class="ctrl-round" title="Jump (Space)">${ICONS.jump}<span>Jump</span></button>
+            <button id="btn-cycle" class="ctrl-round cust-btn" data-ctrl="ride" title="Ride / Exit Vehicle (F)">${ICONS.bike}<span id="lbl-veh">Ride</span></button>
+            <button id="btn-bell" class="ctrl-round cust-btn" data-ctrl="horn" title="Horn / Bell (B)">${ICONS.bell}<span id="lbl-horn">Horn</span></button>
+            <button id="btn-jump" class="ctrl-round cust-btn" data-ctrl="jump" title="Jump (Space)">${ICONS.jump}<span>Jump</span></button>
           </div>
-          <button id="btn-action" class="action-btn">
+          <button id="btn-action" class="action-btn cust-btn" data-ctrl="action">
             <span id="act-icon" class="act-icon">${ICONS.talk}</span>
             <span id="act-label" class="act-label">Explore</span>
             <span id="act-sub" class="act-sub">Pass jao</span>
           </button>
+        </div>
+
+        <!-- Dedicated Vehicle Driving Control Panel (auto-replaces combat controls when driving!) -->
+        <div id="drive-panel" class="drive-panel" style="display:none">
+          <div id="drive-steer-group" class="drive-steer cust-btn" data-ctrl="drive_steer">
+            <button id="btn-drv-left" class="drv-btn steer" title="Steer Left (A)">${ICONS.arrowL}<span>Left</span></button>
+            <button id="btn-drv-right" class="drv-btn steer" title="Steer Right (D)">${ICONS.arrowR}<span>Right</span></button>
+          </div>
+          <div id="drive-pedals-group" class="drive-pedals cust-btn" data-ctrl="drive_pedals">
+            <div class="drv-top-utils">
+              <button id="btn-drv-light" class="drv-util" title="Headlight Mode (L)">${ICONS.lamp}<span id="lbl-drv-light">AUTO</span></button>
+              <button id="btn-drv-horn" class="drv-util" title="Horn (B)">${ICONS.bell}<span>Horn</span></button>
+              <button id="btn-drv-exit" class="drv-util exit" title="Exit Vehicle (F)">${ICONS.close}<span>Exit</span></button>
+            </div>
+            <div class="drv-boost-row">
+              <button id="btn-drv-boost" class="drv-btn boost" title="Nitro Boost (Shift)">
+                ${ICONS.bolt}<span>BOOST</span>
+                <div class="boost-track"><i id="boost-fill"></i></div>
+              </button>
+            </div>
+            <div class="drv-ud-row">
+              <button id="btn-drv-brake" class="drv-btn brake" title="Brake / Reverse (S)">${ICONS.arrowD}<span>Brake</span></button>
+              <button id="btn-drv-gas" class="drv-btn gas" title="Accelerator / Up (W)">${ICONS.arrowU}<span>Race</span></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Custom Button Layout Editor Toolbar -->
+        <div id="layout-editor-bar" class="layout-editor-bar" style="display:none">
+          <div class="leb-title">Drag Buttons • <b id="leb-selected">Action</b></div>
+          <div class="leb-sliders">
+            <label>Size <input id="leb-scale" type="range" min="70" max="140" value="100" /></label>
+            <label>Opacity <input id="leb-opacity" type="range" min="40" max="100" value="100" /></label>
+          </div>
+          <div class="leb-actions">
+            <button id="leb-reset" class="mini-btn">Reset</button>
+            <button id="leb-cancel" class="mini-btn">Cancel</button>
+            <button id="leb-save" class="mini-btn go">Save Layout</button>
+          </div>
         </div>
 
         <!-- Modals -->
@@ -216,6 +292,7 @@ export class VillageHUD {
 
     this.root.querySelector('#btn-speech')!.addEventListener('click', () => this.engine.toggleSpeech());
     this.root.querySelector('#btn-mute')!.addEventListener('click', () => this.engine.toggleMute());
+    this.root.querySelector('#btn-settings')!.addEventListener('click', () => this.engine.setShopMode('settings'));
     this.root.querySelector('#btn-pause')!.addEventListener('click', () => this.engine.setPaused(true));
     this.root.querySelector('#btn-open-life')!.addEventListener('click', () => this.engine.setShopMode('life_panel'));
     this.root.querySelector('#btn-life-quick')!.addEventListener('click', () => this.engine.setShopMode('life_panel'));
@@ -224,6 +301,13 @@ export class VillageHUD {
     this.root.querySelector('#btn-mission-pill')!.addEventListener('click', () => this.engine.setShopMode('missions'));
     this.root.querySelector('#btn-clear-wp')!.addEventListener('click', () => this.engine.clearWaypoint());
     this.root.querySelector('#btn-heal')!.addEventListener('click', () => this.engine.quickHeal());
+    this.root.querySelector('#hud-distress-pill')!.addEventListener('click', () => {
+      const d = this.lastSnap?.activeDistress;
+      if (d) {
+        this.engine.setWaypoint(d.x, d.z, `BACHAO: ${d.badmashName}`);
+        this.engine.showToast(`Rasta set: ${d.badmashName} (${d.locationName})`, 'warn');
+      }
+    });
     this.root.querySelector('#btn-dlg-close')!.addEventListener('click', () => this.engine.closeDialogue());
     this.root.querySelector('#btn-dlg-voice')!.addEventListener('click', () => {
       if (this.lastSnap?.activeDialogue) {
@@ -231,12 +315,22 @@ export class VillageHUD {
       }
     });
 
-    this.root.querySelector('#btn-action')!.addEventListener('click', () => this.engine.triggerInteract());
-    this.root.querySelector('#btn-punch')!.addEventListener('click', () => this.engine.triggerAttack('punch'));
-    this.root.querySelector('#btn-danda')!.addEventListener('click', () => this.engine.triggerAttack('danda'));
+    this.root.querySelector('#btn-action')!.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.triggerInteract();
+    });
+    this.root.querySelector('#btn-punch')!.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.triggerAttack('punch');
+    });
+    this.root.querySelector('#btn-danda')!.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.triggerAttack('danda');
+    });
+    this.root.querySelector('#btn-kick')!.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.triggerAttack('kick');
+    });
 
     const btnBlock = this.root.querySelector('#btn-block') as HTMLElement;
     const startBlock = (e: Event) => {
+      if (this.editingLayout) return;
       e.preventDefault();
       this.engine.setBlocking(true);
     };
@@ -247,12 +341,193 @@ export class VillageHUD {
     btnBlock.addEventListener('mousedown', startBlock);
     window.addEventListener('mouseup', endBlock);
 
-    this.root.querySelector('#btn-cycle')!.addEventListener('click', () => this.engine.toggleNearestVehicle());
-    this.root.querySelector('#btn-bell')!.addEventListener('click', () => this.engine.ringBell());
-    this.root.querySelector('#btn-jump')!.addEventListener('click', () => this.engine.triggerJump());
+    this.root.querySelector('#btn-cycle')!.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.toggleNearestVehicle();
+    });
+    this.root.querySelector('#btn-bell')!.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.ringBell();
+    });
+    this.root.querySelector('#btn-jump')!.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.triggerJump();
+    });
+
+    // Dedicated Driving Panel buttons (multi-touch pointer safe!)
+    const syncDriveInput = () => {
+      if (!this.lastSnap?.activeVehicle) return;
+      this.engine.inputX = (this.driveRight ? 1 : 0) - (this.driveLeft ? 1 : 0);
+      this.engine.inputY = (this.driveGas ? 1 : 0) - (this.driveBrake ? 1 : 0);
+      this.engine.boostPressed = this.driveBoost;
+    };
+    const bindDriveHold = (sel: string, role: 'left' | 'right' | 'gas' | 'brake' | 'boost') => {
+      const el = this.root.querySelector(sel) as HTMLElement;
+      const setRole = (on: boolean) => {
+        if (role === 'left') this.driveLeft = on;
+        else if (role === 'right') this.driveRight = on;
+        else if (role === 'gas') this.driveGas = on;
+        else if (role === 'brake') this.driveBrake = on;
+        else this.driveBoost = on;
+        el.classList.toggle('held', on);
+        syncDriveInput();
+      };
+      el.addEventListener('pointerdown', (e) => {
+        if (this.editingLayout) return;
+        e.preventDefault();
+        this.engine.audio.unlock();
+        this.driveActivePointers.set(e.pointerId, role);
+        el.setPointerCapture?.(e.pointerId);
+        setRole(true);
+      });
+      const release = (e: PointerEvent) => {
+        if (this.driveActivePointers.get(e.pointerId) === role) {
+          this.driveActivePointers.delete(e.pointerId);
+          setRole(false);
+        }
+      };
+      el.addEventListener('pointerup', release);
+      el.addEventListener('pointercancel', release);
+    };
+    bindDriveHold('#btn-drv-left', 'left');
+    bindDriveHold('#btn-drv-right', 'right');
+    bindDriveHold('#btn-drv-gas', 'gas');
+    bindDriveHold('#btn-drv-brake', 'brake');
+    bindDriveHold('#btn-drv-boost', 'boost');
+
+    this.root.querySelector('#btn-drv-light')!.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.cycleHeadlightMode();
+    });
+    this.root.querySelector('#btn-drv-horn')!.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.ringBell();
+    });
+    this.root.querySelector('#btn-drv-exit')!.addEventListener('click', () => {
+      if (!this.editingLayout) {
+        this.driveLeft = this.driveRight = this.driveGas = this.driveBrake = this.driveBoost = false;
+        this.engine.boostPressed = false;
+        this.engine.toggleNearestVehicle();
+      }
+    });
+
+    // Layout editor toolbar controls
+    const scaleSlider = this.root.querySelector('#leb-scale') as HTMLInputElement;
+    const opSlider = this.root.querySelector('#leb-opacity') as HTMLInputElement;
+    scaleSlider.addEventListener('input', () => {
+      const cur = this.getDraftItem(this.selectedBtnId);
+      cur.scale = Number(scaleSlider.value) / 100;
+      this.applyLayoutStyles(this.draftLayout);
+    });
+    opSlider.addEventListener('input', () => {
+      const cur = this.getDraftItem(this.selectedBtnId);
+      cur.opacity = Number(opSlider.value) / 100;
+      this.applyLayoutStyles(this.draftLayout);
+    });
+    this.root.querySelector('#leb-save')!.addEventListener('click', () => {
+      this.engine.saveButtonLayout({ ...this.draftLayout });
+      this.exitLayoutEditor();
+    });
+    this.root.querySelector('#leb-reset')!.addEventListener('click', () => {
+      this.draftLayout = {};
+      this.applyLayoutStyles(this.draftLayout);
+      this.syncEditorSliders();
+    });
+    this.root.querySelector('#leb-cancel')!.addEventListener('click', () => {
+      if (this.lastSnap) this.applyLayoutStyles(this.lastSnap.settings.buttonLayout);
+      this.exitLayoutEditor();
+    });
+
+    // Drag-to-reposition bindings for every .cust-btn when editingLayout is active!
+    this.root.querySelectorAll('.cust-btn').forEach((el) => {
+      const htmlEl = el as HTMLElement;
+      const id = htmlEl.dataset.ctrl as CustomizableBtnId;
+      htmlEl.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (!this.editingLayout) return;
+          e.preventDefault();
+          e.stopPropagation();
+          this.selectedBtnId = id;
+          const item = this.getDraftItem(id);
+          this.dragBtn = { id, startX: e.clientX, startY: e.clientY, origDx: item.dx, origDy: item.dy };
+          htmlEl.setPointerCapture?.(e.pointerId);
+          this.root.querySelectorAll('.cust-btn').forEach((n) => n.classList.remove('selected-edit'));
+          htmlEl.classList.add('selected-edit');
+          this.syncEditorSliders();
+        },
+        true,
+      );
+      htmlEl.addEventListener(
+        'pointermove',
+        (e) => {
+          if (!this.editingLayout || !this.dragBtn || this.dragBtn.id !== id) return;
+          e.preventDefault();
+          const item = this.getDraftItem(id);
+          item.dx = Math.round(this.dragBtn.origDx + (e.clientX - this.dragBtn.startX));
+          item.dy = Math.round(this.dragBtn.origDy + (e.clientY - this.dragBtn.startY));
+          this.applyLayoutStyles(this.draftLayout);
+        },
+        true,
+      );
+      htmlEl.addEventListener(
+        'pointerup',
+        () => {
+          if (this.dragBtn?.id === id) this.dragBtn = null;
+        },
+        true,
+      );
+    });
 
     this.root.querySelector('#modal-backdrop')!.addEventListener('click', (e) => {
       if (e.target === e.currentTarget) this.engine.setShopMode(null);
+    });
+  }
+
+  private getDraftItem(id: CustomizableBtnId): ButtonLayoutItem {
+    if (!this.draftLayout[id]) {
+      this.draftLayout[id] = { dx: 0, dy: 0, scale: 1, opacity: 1 };
+    }
+    return this.draftLayout[id]!;
+  }
+
+  private syncEditorSliders(): void {
+    (this.root.querySelector('#leb-selected') as HTMLElement).textContent = BUTTON_LABELS[this.selectedBtnId];
+    const item = this.getDraftItem(this.selectedBtnId);
+    (this.root.querySelector('#leb-scale') as HTMLInputElement).value = `${Math.round(item.scale * 100)}`;
+    (this.root.querySelector('#leb-opacity') as HTMLInputElement).value = `${Math.round(item.opacity * 100)}`;
+  }
+
+  public enterLayoutEditor(): void {
+    if (!this.lastSnap) return;
+    this.engine.setShopMode(null);
+    this.editingLayout = true;
+    this.draftLayout = JSON.parse(JSON.stringify(this.lastSnap.settings.buttonLayout || {}));
+    this.root.querySelector('#game-hud')!.classList.add('editing-layout');
+    (this.root.querySelector('#layout-editor-bar') as HTMLElement).style.display = 'flex';
+    // Show both foot & driving groups so user can arrange everything!
+    (this.root.querySelector('#foot-controls') as HTMLElement).style.display = 'flex';
+    (this.root.querySelector('#joy-zone') as HTMLElement).style.display = 'flex';
+    (this.root.querySelector('#drive-panel') as HTMLElement).style.display = 'block';
+    this.selectedBtnId = 'action';
+    this.syncEditorSliders();
+  }
+
+  private exitLayoutEditor(): void {
+    this.editingLayout = false;
+    this.dragBtn = null;
+    this.root.querySelector('#game-hud')!.classList.remove('editing-layout');
+    this.root.querySelectorAll('.cust-btn').forEach((n) => n.classList.remove('selected-edit'));
+    (this.root.querySelector('#layout-editor-bar') as HTMLElement).style.display = 'none';
+  }
+
+  private applyLayoutStyles(layout: Partial<Record<CustomizableBtnId, ButtonLayoutItem>>): void {
+    this.root.querySelectorAll('.cust-btn').forEach((el) => {
+      const htmlEl = el as HTMLElement;
+      const id = htmlEl.dataset.ctrl as CustomizableBtnId;
+      const cfg = layout[id];
+      if (cfg) {
+        htmlEl.style.transform = `translate(${cfg.dx}px, ${cfg.dy}px) scale(${cfg.scale})`;
+        htmlEl.style.opacity = `${cfg.opacity}`;
+      } else {
+        htmlEl.style.transform = '';
+        htmlEl.style.opacity = '';
+      }
     });
   }
 
@@ -279,7 +554,7 @@ export class VillageHUD {
     joyZone.addEventListener(
       'touchstart',
       (e) => {
-        if (this.joyTouchId !== null) return;
+        if (this.editingLayout || this.joyTouchId !== null) return;
         const t = e.changedTouches[0];
         this.joyTouchId = t.identifier;
         const rect = joyBase.getBoundingClientRect();
@@ -294,6 +569,7 @@ export class VillageHUD {
     joyZone.addEventListener(
       'touchmove',
       (e) => {
+        if (this.editingLayout) return;
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
           if (t.identifier === this.joyTouchId) {
@@ -318,10 +594,11 @@ export class VillageHUD {
     joyZone.addEventListener('touchend', endJoyByTouches);
     joyZone.addEventListener('touchcancel', endJoyByTouches);
 
-    // Camera multi-touch orbit (never blocks joystick touch — zoom completely removed!)
+    // Camera multi-touch orbit (zoom removed!)
     camZone.addEventListener(
       'touchstart',
       (e) => {
+        if (this.editingLayout) return;
         this.engine.audio.unlock();
         if (this.camTouchId === null) {
           for (let i = 0; i < e.changedTouches.length; i++) {
@@ -340,6 +617,7 @@ export class VillageHUD {
     camZone.addEventListener(
       'touchmove',
       (e) => {
+        if (this.editingLayout) return;
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
           if (t.identifier === this.camTouchId) {
@@ -355,9 +633,7 @@ export class VillageHUD {
 
     const endCamByTouches = (e: TouchEvent) => {
       for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === this.camTouchId) {
-          this.camTouchId = null;
-        }
+        if (e.changedTouches[i].identifier === this.camTouchId) this.camTouchId = null;
       }
     };
     camZone.addEventListener('touchend', endCamByTouches);
@@ -365,12 +641,13 @@ export class VillageHUD {
 
     // Desktop Mouse Drag (no wheel zoom!)
     camZone.addEventListener('mousedown', (e) => {
+      if (this.editingLayout) return;
       this.mouseDrag = true;
       this.camLast = { x: e.clientX, y: e.clientY };
       this.engine.audio.unlock();
     });
     window.addEventListener('mousemove', (e) => {
-      if (!this.mouseDrag) return;
+      if (!this.mouseDrag || this.editingLayout) return;
       const dx = e.clientX - this.camLast.x;
       const dy = e.clientY - this.camLast.y;
       this.camLast = { x: e.clientX, y: e.clientY };
@@ -380,7 +657,7 @@ export class VillageHUD {
 
     // Keyboard controls
     const syncKeys = () => {
-      if (this.joyTouchId !== null) return;
+      if (this.joyTouchId !== null || this.driveActivePointers.size > 0) return;
       let ix = 0;
       let iy = 0;
       if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
@@ -389,12 +666,16 @@ export class VillageHUD {
       if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy -= 1;
       this.engine.inputX = ix;
       this.engine.inputY = iy;
-      this.engine.sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-      this.engine.setBlocking(this.keys.has('KeyQ') || this.keys.has('KeyL'));
+      const shift = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+      this.engine.sprinting = shift;
+      this.engine.boostPressed = shift;
+      if (!this.lastSnap?.activeVehicle) {
+        this.engine.setBlocking(this.keys.has('KeyQ') || this.keys.has('KeyL'));
+      }
     };
 
     window.addEventListener('keydown', (e) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof HTMLInputElement || this.editingLayout) return;
       this.keys.add(e.code);
       syncKeys();
       if (e.code === 'KeyE') this.engine.triggerInteract();
@@ -403,6 +684,8 @@ export class VillageHUD {
       else if (e.code === 'KeyB') this.engine.ringBell();
       else if (e.code === 'KeyJ') this.engine.triggerAttack('punch');
       else if (e.code === 'KeyK') this.engine.triggerAttack('danda');
+      else if (e.code === 'KeyU') this.engine.triggerAttack('kick');
+      else if (e.code === 'KeyL' && this.lastSnap?.activeVehicle) this.engine.cycleHeadlightMode();
       else if (e.code === 'KeyH') this.engine.quickHeal();
       else if (e.code === 'KeyM') this.engine.setShopMode(this.lastSnap?.shopMode === 'map' ? null : 'map');
     });
@@ -420,6 +703,15 @@ export class VillageHUD {
     hudEl.style.display = snap.started ? 'block' : 'none';
     if (!snap.started) return;
 
+    // Apply saved custom button layout whenever it changes (outside active editor drag)
+    if (!this.editingLayout) {
+      const lKey = JSON.stringify(snap.settings.buttonLayout || {});
+      if (lKey !== this.lastAppliedLayoutKey) {
+        this.lastAppliedLayoutKey = lKey;
+        this.applyLayoutStyles(snap.settings.buttonLayout || {});
+      }
+    }
+
     (this.root.querySelector('#hud-stage-badge') as HTMLElement).textContent = `L${snap.level}`;
     (this.root.querySelector('#hud-name') as HTMLElement).textContent = snap.playerName;
     (this.root.querySelector('#hud-money') as HTMLElement).textContent = `₹${snap.rupees}`;
@@ -428,12 +720,11 @@ export class VillageHUD {
 
     // Mission Tracker Pill
     const mPill = this.root.querySelector('#btn-mission-pill') as HTMLElement;
+    mPill.style.display = 'flex';
     if (snap.activeMission) {
-      mPill.style.display = 'flex';
       (this.root.querySelector('#hud-m-title') as HTMLElement).textContent = `L${snap.activeMission.level}: ${snap.activeMission.title}`;
       (this.root.querySelector('#hud-m-obj') as HTMLElement).textContent = `${snap.activeMission.objective} (${snap.activeMission.progress}/${snap.activeMission.goal})`;
     } else {
-      mPill.style.display = 'flex';
       (this.root.querySelector('#hud-m-title') as HTMLElement).textContent = `Sabhi ${snap.totalMissions} Missions Poore!`;
       (this.root.querySelector('#hud-m-obj') as HTMLElement).textContent = 'Khalilpura Ka Hero • Free Play';
     }
@@ -461,18 +752,32 @@ export class VillageHUD {
     (this.root.querySelector('#hud-clock') as HTMLElement).textContent = `Day ${snap.day} • ${snap.timeFormatted} • ${snap.timePhase}`;
     (this.root.querySelector('#hud-weather-tag') as HTMLElement).textContent = snap.weatherLabel;
 
-    // Vehicle Speedo
+    // Vehicle Speedo & Speed-Lines FX
     const spEl = this.root.querySelector('#hud-speedo') as HTMLElement;
+    const speedLines = this.root.querySelector('#speed-lines') as HTMLElement;
     if (snap.activeVehicle) {
       spEl.style.display = 'block';
-      spEl.textContent = `${snap.activeVehicle.name} (${snap.activeVehicle.plate}) • ${snap.activeVehicle.speedKmh} km/h`;
+      spEl.textContent = `${snap.activeVehicle.name} (${snap.activeVehicle.plate}) • ${snap.activeVehicle.speedKmh} km/h${snap.boosting ? ' ⚡' : ''}`;
+      speedLines.style.opacity = snap.boosting ? '0.68' : snap.activeVehicle.speedKmh > 65 ? '0.28' : '0';
     } else {
       spEl.style.display = 'none';
+      speedLines.style.opacity = '0';
+    }
+
+    // Distress Rescue Alert Pill
+    const dPill = this.root.querySelector('#hud-distress-pill') as HTMLElement;
+    if (snap.activeDistress) {
+      dPill.style.display = 'flex';
+      (this.root.querySelector('#distress-text') as HTMLElement).textContent =
+        snap.activeDistress.phase === 'running'
+          ? `${snap.activeDistress.messengerName} madad ke liye bhaag raha hai!`
+          : `BACHAO! ${snap.activeDistress.badmashName} @ ${snap.activeDistress.locationName}`;
+    } else {
+      dPill.style.display = 'none';
     }
 
     // Damage Vignette Flash
-    const vigEl = this.root.querySelector('#damage-vignette') as HTMLElement;
-    vigEl.style.opacity = `${Math.min(0.85, snap.damageFlash * 0.85)}`;
+    (this.root.querySelector('#damage-vignette') as HTMLElement).style.opacity = `${Math.min(0.85, snap.damageFlash * 0.85)}`;
 
     // Dramatic Story Chapter Cut-In Banner
     const sciEl = this.root.querySelector('#story-cutin') as HTMLElement;
@@ -485,7 +790,7 @@ export class VillageHUD {
       sciEl.style.display = 'none';
     }
 
-    // Quick Heal pill (shows when HP < 75%)
+    // Quick Heal pill
     const healBtn = this.root.querySelector('#btn-heal') as HTMLElement;
     if (snap.stats.health < 75) {
       healBtn.style.display = 'inline-flex';
@@ -509,7 +814,8 @@ export class VillageHUD {
 
     (this.root.querySelector('#btn-mute') as HTMLElement).innerHTML = snap.muted ? ICONS.mute : ICONS.volume;
     this.root.querySelector('#btn-speech')!.classList.toggle('active-chip', snap.speechEnabled);
-    (this.root.querySelector('#hud-fps') as HTMLElement).textContent = `${snap.houseCount} Ghar • ${snap.npcCount} Log • ${snap.fps} FPS`;
+    const gLbl = GRAPHICS_PRESETS[snap.settings.graphicsMode].label;
+    (this.root.querySelector('#hud-fps') as HTMLElement).textContent = `${gLbl} • ${snap.fps} FPS`;
 
     // Waypoint
     const wpPill = this.root.querySelector('#hud-waypoint-pill') as HTMLElement;
@@ -521,7 +827,7 @@ export class VillageHUD {
       wpPill.style.display = 'none';
     }
 
-    // Toast (suppressed briefly during Story Cut-In so they never overlap)
+    // Toast (suppressed during Story Cut-In)
     const toastEl = this.root.querySelector('#hud-toast') as HTMLElement;
     if (snap.toast && !snap.storyCutIn) {
       toastEl.style.display = 'block';
@@ -532,8 +838,7 @@ export class VillageHUD {
     }
 
     // Floating Damage / XP Popups
-    const popLayer = this.root.querySelector('#popup-layer') as HTMLElement;
-    popLayer.innerHTML = snap.floatingPopups
+    (this.root.querySelector('#popup-layer') as HTMLElement).innerHTML = snap.floatingPopups
       .map((f) => `<div class="float-pop" style="left:${f.sx}%;top:${f.sy}%;color:${f.color};opacity:${Math.min(1, f.life * 1.4)}">${f.text}</div>`)
       .join('');
 
@@ -567,9 +872,22 @@ export class VillageHUD {
       dlgEl.style.display = 'none';
     }
 
-    // Action Buttons visibility & states
-    const combatCol = this.root.querySelector('#combat-col') as HTMLElement;
-    combatCol.style.display = snap.activeVehicle ? 'none' : 'flex';
+    // Switch between Dedicated Driving Panel vs On-Foot Controls (unless editing layout!)
+    if (!this.editingLayout) {
+      const driving = !!snap.activeVehicle;
+      const useButtons = driving && snap.settings.driveMode === 'buttons';
+      (this.root.querySelector('#foot-controls') as HTMLElement).style.display = driving ? 'none' : 'flex';
+      (this.root.querySelector('#joy-zone') as HTMLElement).style.display = useButtons ? 'none' : 'flex';
+      (this.root.querySelector('#drive-panel') as HTMLElement).style.display = driving ? 'block' : 'none';
+      (this.root.querySelector('#drive-steer-group') as HTMLElement).style.display = useButtons ? 'flex' : 'none';
+    }
+
+    // Driving panel live values
+    (this.root.querySelector('#boost-fill') as HTMLElement).style.width = `${Math.round(snap.boostFuel)}%`;
+    (this.root.querySelector('#lbl-drv-light') as HTMLElement).textContent = snap.headlightMode.toUpperCase();
+    this.root.querySelector('#btn-drv-light')!.classList.toggle('active-util', snap.headlightMode !== 'off');
+
+    // On-foot Action Buttons states
     this.root.querySelector('#btn-danda')!.classList.toggle('active', snap.dandaEquipped);
     this.root.querySelector('#btn-block')!.classList.toggle('active', snap.blocking);
     this.root.querySelector('#btn-cycle')!.classList.toggle('active', !!snap.activeVehicle);
@@ -580,12 +898,7 @@ export class VillageHUD {
     const actIcon = this.root.querySelector('#act-icon') as HTMLElement;
     const actLabel = this.root.querySelector('#act-label') as HTMLElement;
     const actSub = this.root.querySelector('#act-sub') as HTMLElement;
-    if (snap.activeVehicle) {
-      actBtn.classList.add('ready');
-      actIcon.innerHTML = ICONS.bike;
-      actLabel.textContent = 'Utar Jao';
-      actSub.textContent = snap.activeVehicle.name;
-    } else if (snap.nearbyInteract) {
+    if (snap.nearbyInteract) {
       actBtn.classList.add('ready');
       actIcon.innerHTML = ICONS[snap.nearbyInteract.icon] || ICONS.talk;
       actLabel.textContent =
@@ -613,7 +926,8 @@ export class VillageHUD {
 
     if (this.minimapCanvas) this.drawMap(this.minimapCanvas, snap, 128, false);
 
-    const modalKey = `${snap.paused}_${snap.shopMode}_${snap.rupees}_${snap.dukanStock}_${snap.dukanOpen}_${snap.married}_${snap.childrenCount}_${snap.houseLevel}_${snap.weather}_${snap.timeSpeed}_${snap.autoWeather}_${snap.timePhase}_${snap.missionsDone}_${snap.level}`;
+    const sKey = `${snap.settings.graphicsMode}_${snap.settings.fpsMode}_${snap.settings.colorMode}_${snap.settings.driveMode}_${snap.settings.steerSensitivity}_${snap.settings.headlightMode}_${this.settingsTab}`;
+    const modalKey = `${snap.paused}_${snap.shopMode}_${snap.rupees}_${snap.dukanStock}_${snap.dukanOpen}_${snap.married}_${snap.childrenCount}_${snap.houseLevel}_${snap.weather}_${snap.timeSpeed}_${snap.autoWeather}_${snap.timePhase}_${snap.missionsDone}_${snap.level}_${sKey}`;
     if (modalKey !== this.lastModalKey) {
       this.lastModalKey = modalKey;
       this.renderModal(snap);
@@ -655,16 +969,21 @@ export class VillageHUD {
     if (snap.paused) {
       backdrop.style.display = 'flex';
       card.innerHTML = `
-        <div class="modal-head"><h2>Khalilpura v3.0.0 — Paused</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="modal-head"><h2>Khalilpura v4.0.0 — Paused</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
         <div class="modal-list">
           <button class="btn-primary" id="p-resume">Wapas Khele (Resume)</button>
+          <button class="btn-secondary" id="p-settings">Graphics, FPS & Custom Buttons</button>
           <button class="btn-secondary" id="p-missions">Story Chapters (${snap.missionsDone}/${snap.totalMissions})</button>
           <button class="btn-secondary" id="p-save-new">Nayi Zindagi Start</button>
         </div>
-        <p class="hint-text">Mobile Multi-Touch: Left thumb Joystick • Right thumb drag Camera • Mukka / Danda / Bachao (Hold Block!) / Ride / Horn / Heal!<br/>PC: WASD move • Mouse drag • E interact • F Vehicle • J Mukka • K Danda • Q/L Block • H Heal • B Horn • M Map</p>
+        <p class="hint-text">On-Foot: Joystick + Camera Drag • Danda(K) / Mukka(J) / Laat(U) / Jump-Slam(Space+Attack) / Bachao(Q)<br/>Driving: Left/Right + Gas/Brake + Nitro Boost(Shift) + Light(L) + Horn(B)!</p>
       `;
       card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setPaused(false));
       card.querySelector('#p-resume')!.addEventListener('click', () => this.engine.setPaused(false));
+      card.querySelector('#p-settings')!.addEventListener('click', () => {
+        this.engine.setPaused(false);
+        this.engine.setShopMode('settings');
+      });
       card.querySelector('#p-missions')!.addEventListener('click', () => {
         this.engine.setPaused(false);
         this.engine.setShopMode('missions');
@@ -680,7 +999,105 @@ export class VillageHUD {
     }
     backdrop.style.display = 'flex';
 
-    if (snap.shopMode === 'missions') {
+    if (snap.shopMode === 'settings') {
+      const s: GameSettings = snap.settings;
+      const gKeys: GraphicsMode[] = ['smooth', 'balanced', 'ultra', 'ultra_extreme'];
+      const fKeys: FpsMode[] = ['battery', 'medium', 'high', 'ultra', 'extreme', 'extreme_plus', 'ultra_120'];
+      const cKeys: ColorMode[] = ['classic', 'colorful', 'realistic', 'soft', 'movie'];
+      const hKeys: HeadlightMode[] = ['auto', 'low', 'high', 'off'];
+
+      const bodyHtml =
+        this.settingsTab === 'graphics'
+          ? `<div class="sec-title">Graphics Quality Mode</div>
+             <div class="set-grid">
+               ${gKeys
+                 .map(
+                   (k) => `<button class="chip-btn tall ${s.graphicsMode === k ? 'active' : ''}" data-gfx="${k}">
+                     <b>${GRAPHICS_PRESETS[k].label}</b><small>${GRAPHICS_PRESETS[k].desc}</small>
+                   </button>`,
+                 )
+                 .join('')}
+             </div>
+             <p class="hint-text">Tip: <b>Smooth</b> saves battery & disables shadows; <b>Ultra Extreme</b> cranks crisp shadows, resolution & exposure!</p>`
+          : this.settingsTab === 'fps'
+            ? `<div class="sec-title">Frame Rate (FPS Cap)</div>
+               <div class="chip-grid">
+                 ${fKeys
+                   .map((k) => `<button class="chip-btn ${s.fpsMode === k ? 'active' : ''}" data-fps="${k}">${FPS_PRESETS[k].label}</button>`)
+                   .join('')}
+               </div>
+               <div class="sec-title" style="margin-top:12px">Colour Mode (5 Presets)</div>
+               <div class="chip-grid">
+                 ${cKeys
+                   .map(
+                     (k) => `<button class="chip-btn color-chip ${s.colorMode === k ? 'active' : ''}" data-col="${k}">
+                       <i class="swatch sw-${k}"></i>${COLOR_PRESETS[k].label}
+                     </button>`,
+                   )
+                   .join('')}
+               </div>`
+            : this.settingsTab === 'driving'
+              ? `<div class="sec-title">Steering Style</div>
+                 <div class="chip-grid">
+                   <button class="chip-btn ${s.driveMode === 'buttons' ? 'active' : ''}" data-dm="buttons">Left/Right + Gas/Brake</button>
+                   <button class="chip-btn ${s.driveMode === 'joystick' ? 'active' : ''}" data-dm="joystick">Virtual Joystick</button>
+                 </div>
+                 <div class="sec-title" style="margin-top:12px">Steering Sensitivity: <b>${s.steerSensitivity.toFixed(1)}x</b></div>
+                 <input id="rng-sens" class="wide-range" type="range" min="0.6" max="1.6" step="0.1" value="${s.steerSensitivity}" />
+                 <div class="sec-title" style="margin-top:12px">Vehicle Headlight Mode</div>
+                 <div class="chip-grid">
+                   ${hKeys.map((k) => `<button class="chip-btn ${s.headlightMode === k ? 'active' : ''}" data-hl="${k}">${k.toUpperCase()}</button>`).join('')}
+                 </div>`
+              : `<div class="sec-title">Custom HUD Layout Editor</div>
+                 <div class="modal-list">
+                   <button class="btn-primary" id="btn-open-cust">Customize Buttons (Drag, Resize & Save)</button>
+                   <button class="btn-secondary" id="btn-reset-cust">Reset Default Button Positions</button>
+                 </div>
+                 <div class="sec-title" style="margin-top:14px">Live Action Event</div>
+                 <button class="btn-secondary" style="width:100%" id="btn-test-rescue">Gaon Ki Madad (Trigger Distress Event)</button>`;
+
+      card.innerHTML = `
+        <div class="modal-head"><h2>Settings • v4.0.0</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="tab-bar">
+          <button class="${this.settingsTab === 'graphics' ? 'active' : ''}" data-stab="graphics">Graphics</button>
+          <button class="${this.settingsTab === 'fps' ? 'active' : ''}" data-stab="fps">FPS & Color</button>
+          <button class="${this.settingsTab === 'driving' ? 'active' : ''}" data-stab="driving">Driving</button>
+          <button class="${this.settingsTab === 'controls' ? 'active' : ''}" data-stab="controls">Controls</button>
+        </div>
+        ${bodyHtml}
+      `;
+      card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelectorAll('[data-stab]').forEach((el) =>
+        el.addEventListener('click', () => {
+          this.settingsTab = el.getAttribute('data-stab') as typeof this.settingsTab;
+          this.renderModal(snap);
+        }),
+      );
+      card.querySelectorAll('[data-gfx]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.updateSettings({ graphicsMode: el.getAttribute('data-gfx') as GraphicsMode })),
+      );
+      card.querySelectorAll('[data-fps]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.updateSettings({ fpsMode: el.getAttribute('data-fps') as FpsMode })),
+      );
+      card.querySelectorAll('[data-col]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.updateSettings({ colorMode: el.getAttribute('data-col') as ColorMode })),
+      );
+      card.querySelectorAll('[data-dm]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.updateSettings({ driveMode: el.getAttribute('data-dm') as 'buttons' | 'joystick' })),
+      );
+      card.querySelectorAll('[data-hl]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.updateSettings({ headlightMode: el.getAttribute('data-hl') as HeadlightMode })),
+      );
+      card.querySelector('#rng-sens')?.addEventListener('input', (e) => {
+        this.engine.updateSettings({ steerSensitivity: Number((e.target as HTMLInputElement).value) });
+      });
+      card.querySelector('#btn-open-cust')?.addEventListener('click', () => this.enterLayoutEditor());
+      card.querySelector('#btn-reset-cust')?.addEventListener('click', () => this.engine.resetButtonLayout());
+      card.querySelector('#btn-test-rescue')?.addEventListener('click', () => {
+        this.engine.triggerDistressEvent();
+        this.engine.setShopMode(null);
+      });
+    } else if (snap.shopMode === 'missions') {
       card.innerHTML = `
         <div class="modal-head"><h2>Khalilpura Ki Kahani (${snap.missionsDone}/${snap.totalMissions})</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
         <div class="shop-items">
@@ -836,14 +1253,14 @@ export class VillageHUD {
         { name: 'Apni Dukan', x: 20, z: -9 },
         { name: 'Khalilpura Chowk', x: -2, z: 4 },
         { name: 'Kisan Khet', x: -146, z: 36 },
-        { name: 'Pokhar & Mandir', x: 52, z: -32 },
+        { name: 'Pokhar & Mandir', x: 60, z: -38 },
         { name: 'Vidyalaya School', x: -24, z: -60 },
         { name: 'Khalilpura Masjid', x: 24, z: -60 },
         { name: 'Samudayik Bhawan', x: -18, z: -12 },
         { name: 'Bhagwati Petrol', x: -148, z: -10 },
       ];
       card.innerHTML = `
-        <div class="modal-head"><h2>Khalilpura Map (Vehicles & Places)</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="modal-head"><h2>Khalilpura 640m Map</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
         <div class="fullmap-layout">
           <canvas id="full-map-canvas" width="300" height="300"></canvas>
           <div class="place-list">
@@ -894,7 +1311,7 @@ export class VillageHUD {
     }
     for (const r of this.engine.world.roads) {
       ctx.strokeStyle = r.kind === 'pakki' ? '#9e9c96' : '#c98a5f';
-      ctx.lineWidth = r.kind === 'pakki' ? (detailed ? 5 : 3) : detailed ? 2.6 : 1.5;
+      ctx.lineWidth = r.kind === 'pakki' ? (detailed ? 4.5 : 2.5) : detailed ? 2.2 : 1.2;
       ctx.beginPath();
       ctx.moveTo(toX(r.x1), toY(r.z1));
       ctx.lineTo(toX(r.x2), toY(r.z2));
@@ -913,7 +1330,7 @@ export class VillageHUD {
 
     for (const h of this.engine.world.houses) {
       ctx.fillStyle = h.isPlayerHome ? '#ffcf48' : '#b85b3b';
-      const s = detailed ? 4.2 : 2.1;
+      const s = detailed ? 3.8 : 1.9;
       ctx.fillRect(toX(h.x) - s / 2, toY(h.z) - s / 2, s, s);
     }
 
@@ -921,16 +1338,16 @@ export class VillageHUD {
     for (const v of this.engine.world.vehicles) {
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.arc(toX(v.x), toY(v.z), detailed ? 3.2 : 1.8, 0, Math.PI * 2);
+      ctx.arc(toX(v.x), toY(v.z), detailed ? 3.0 : 1.7, 0, Math.PI * 2);
       ctx.fill();
     }
 
     // Badmash markers (red!)
     for (const bm of this.engine.world.badmashSeeds) {
       if (bm.defeated) continue;
-      ctx.fillStyle = '#ef4444';
+      ctx.fillStyle = bm.isBoss ? '#facc15' : '#ef4444';
       ctx.beginPath();
-      ctx.arc(toX(bm.x), toY(bm.z), detailed ? 3.4 : 2.0, 0, Math.PI * 2);
+      ctx.arc(toX(bm.x), toY(bm.z), detailed ? 3.5 : 2.0, 0, Math.PI * 2);
       ctx.fill();
     }
 

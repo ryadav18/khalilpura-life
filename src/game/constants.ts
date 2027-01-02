@@ -1,8 +1,8 @@
 import type { CropType, LifeStage, WeatherType } from './types';
 
-export const WORLD_HALF = 225; // 450m x 450m open world
+export const WORLD_HALF = 320; // 640m x 640m expanded open world!
 export const PLAYER_HOME_POS = { x: -24, z: 24 };
-export const POKHAR_CENTER = { x: 82, z: -32, rx: 32, rz: 24 };
+export const POKHAR_CENTER = { x: 96, z: -38, rx: 36, rz: 26 };
 
 export const LIFE_STAGE_META: Record<
   LifeStage,

@@ -26,10 +26,19 @@ export class NPCSystem {
 
   private heroRigs: HumanoidRig[] = [];
   private heroNpcId: number[] = [];
+  private maxHeroRigs = 6;
   private talkingNpcId: number | null = null;
   private talkingUntil = 0;
 
   private badmashRigs = new Map<string, { rig: HumanoidRig; hpBg: THREE.Mesh; hpFill: THREE.Mesh; root: THREE.Group }>();
+
+  public setHeroRigCap(cap: number): void {
+    this.maxHeroRigs = Math.max(1, Math.min(this.heroRigs.length, cap));
+  }
+
+  public getNPCById(id: number): VillagerNPC | null {
+    return this.npcs.find((n) => n.id === id) || null;
+  }
 
   constructor(seeds: VillagerNPC[], badmashSeeds: BadmashNPC[]) {
     this.npcs = seeds;
@@ -122,61 +131,61 @@ export class NPCSystem {
 
   private pickNewTarget(n: VillagerNPC, timeOfDay: number, weather: WeatherType): void {
     if (timeOfDay >= 20.5 || timeOfDay < 5.3 || weather === 'barish') {
-      n.targetX = n.homeX + (Math.random() - 0.5) * 4;
-      n.targetZ = n.homeZ + (Math.random() - 0.5) * 4;
+      n.targetX = n.homeX + (Math.random() - 0.5) * 6;
+      n.targetZ = n.homeZ + (Math.random() - 0.5) * 6;
       n.activity = weather === 'barish' ? 'Barish se bach rahe hain' : 'Ghar pe aaram';
       return;
     }
 
     if (n.role === 'student' && timeOfDay >= 7 && timeOfDay < 13.5) {
-      n.targetX = -24 + (Math.random() - 0.5) * 26;
-      n.targetZ = -58 + (Math.random() - 0.5) * 14;
+      n.targetX = -24 + (Math.random() - 0.5) * 34;
+      n.targetZ = -62 + (Math.random() - 0.5) * 18;
       n.activity = 'School ja rahe hain';
     } else if (n.role === 'farmer' && timeOfDay >= 6 && timeOfDay < 16.5) {
       const east = n.id % 2 === 0;
-      n.targetX = (east ? 136 : -148) + (Math.random() - 0.5) * 28;
-      n.targetZ = (Math.random() - 0.5) * 90;
+      n.targetX = (east ? 182 : -158) + (Math.random() - 0.5) * 44;
+      n.targetZ = (Math.random() - 0.5) * 140;
       n.activity = 'Kheti mein kaam';
     } else if (n.role === 'shopkeeper') {
-      n.targetX = 18 + (Math.random() - 0.5) * 16;
-      n.targetZ = 10 + (Math.random() - 0.5) * 12;
+      n.targetX = 18 + (Math.random() - 0.5) * 24;
+      n.targetZ = 10 + (Math.random() - 0.5) * 18;
       n.activity = 'Dukan / Bazar';
     } else if (timeOfDay >= 16.5 && timeOfDay < 19.8) {
       const spot = n.id % 4;
       if (spot === 0) {
-        n.targetX = (Math.random() - 0.5) * 22;
-        n.targetZ = (Math.random() - 0.5) * 18;
+        n.targetX = (Math.random() - 0.5) * 32;
+        n.targetZ = (Math.random() - 0.5) * 24;
         n.activity = 'Chowk par chai-charcha';
       } else if (spot === 1) {
-        n.targetX = 50 + (Math.random() - 0.5) * 14;
-        n.targetZ = -32 + (Math.random() - 0.5) * 18;
+        n.targetX = 58 + (Math.random() - 0.5) * 14;
+        n.targetZ = -38 + (Math.random() - 0.5) * 22;
         n.activity = 'Pokhar ghat par shaam';
       } else if (spot === 2) {
-        n.targetX = 44 + (Math.random() - 0.5) * 12;
-        n.targetZ = -22 + (Math.random() - 0.5) * 10;
+        n.targetX = 46 + (Math.random() - 0.5) * 18;
+        n.targetZ = -22 + (Math.random() - 0.5) * 14;
         n.activity = 'Mandir darshan';
       } else {
-        n.targetX = 24 + (Math.random() - 0.5) * 12;
-        n.targetZ = -60 + (Math.random() - 0.5) * 10;
+        n.targetX = 24 + (Math.random() - 0.5) * 18;
+        n.targetZ = -60 + (Math.random() - 0.5) * 14;
         n.activity = 'Masjid / gali mein mulakat';
       }
     } else {
-      if (Math.random() < 0.55) {
-        n.targetX = -115 + Math.random() * 230;
-        n.targetZ = (Math.random() - 0.5) * 6;
+      if (Math.random() < 0.5) {
+        n.targetX = -195 + Math.random() * 390;
+        n.targetZ = (Math.random() - 0.5) * 7;
       } else {
-        n.targetX = n.homeX + (Math.random() - 0.5) * 32;
-        n.targetZ = n.homeZ + (Math.random() - 0.5) * 32;
+        n.targetX = n.homeX + (Math.random() - 0.5) * 52;
+        n.targetZ = n.homeZ + (Math.random() - 0.5) * 52;
       }
       n.activity = 'Gali mein tahal rahe hain';
     }
 
-    n.targetX = Math.max(-WORLD_HALF + 20, Math.min(WORLD_HALF - 20, n.targetX));
-    n.targetZ = Math.max(-WORLD_HALF + 20, Math.min(WORLD_HALF - 20, n.targetZ));
-    const dx = (n.targetX - POKHAR_CENTER.x) / (POKHAR_CENTER.rx + 3);
-    const dz = (n.targetZ - POKHAR_CENTER.z) / (POKHAR_CENTER.rz + 3);
+    n.targetX = Math.max(-WORLD_HALF + 28, Math.min(WORLD_HALF - 28, n.targetX));
+    n.targetZ = Math.max(-WORLD_HALF + 28, Math.min(WORLD_HALF - 28, n.targetZ));
+    const dx = (n.targetX - POKHAR_CENTER.x) / (POKHAR_CENTER.rx + 4);
+    const dz = (n.targetZ - POKHAR_CENTER.z) / (POKHAR_CENTER.rz + 4);
     if (dx * dx + dz * dz < 1.0) {
-      n.targetX = POKHAR_CENTER.x - POKHAR_CENTER.rx - 5;
+      n.targetX = POKHAR_CENTER.x - POKHAR_CENTER.rx - 6;
     }
   }
 
@@ -192,6 +201,7 @@ export class NPCSystem {
     collidersBox: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>,
     onBadmashAttack?: (dmg: number, name: string, dirX: number, dirZ: number) => void,
     onBadmashTaunt?: (name: string, text: string) => void,
+    messengerNpcId: number | null = null,
   ): void {
     const dummy = this.dummy;
     const closeCandidates: Array<{ idx: number; dist: number; moving: boolean; swing: number }> = [];
@@ -200,7 +210,23 @@ export class NPCSystem {
       const n = this.npcs[i];
       let moving = false;
 
-      if (n.waitTimer > 0) {
+      if (messengerNpcId !== null && n.id === messengerNpcId) {
+        // Messenger villager runs straight to the player waving for help!
+        const dx = playerX - n.x;
+        const dz = playerZ - n.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 3.2) {
+          moving = true;
+          const spd = 6.2;
+          n.x += (dx / dist) * spd * dt;
+          n.z += (dz / dist) * spd * dt;
+          n.yaw = Math.atan2(dx, dz);
+          n.waitTimer = 0;
+        } else {
+          n.yaw = Math.atan2(dx, dz);
+          n.waitTimer = 0.5;
+        }
+      } else if (n.waitTimer > 0) {
         n.waitTimer -= dt;
         if (n.waitTimer <= 0) this.pickNewTarget(n, timeOfDay, weather);
       } else {
@@ -250,14 +276,14 @@ export class NPCSystem {
       const dPlayer = Math.hypot(n.x - playerX, n.z - playerZ);
       const swing = moving ? Math.sin(elapsed * 7.2 * (n.speed / 1.8) + n.phase) * 0.45 : 0;
 
-      if (dPlayer < 18) {
-        closeCandidates.push({ idx: i, dist: dPlayer, moving, swing });
+      if (dPlayer < 22 || (messengerNpcId !== null && n.id === messengerNpcId)) {
+        closeCandidates.push({ idx: i, dist: n.id === messengerNpcId ? -1 : dPlayer, moving, swing });
       }
     }
 
     closeCandidates.sort((a, b) => a.dist - b.dist);
     const heroSet = new Set<number>();
-    const chosenHeroes = closeCandidates.slice(0, this.heroRigs.length);
+    const chosenHeroes = closeCandidates.slice(0, this.maxHeroRigs);
     chosenHeroes.forEach((ch) => heroSet.add(ch.idx));
 
     for (let i = 0; i < this.npcs.length; i++) {
@@ -350,18 +376,20 @@ export class NPCSystem {
       }
 
       const talking = this.talkingNpcId === n.id && elapsed < this.talkingUntil;
-      const waving = slot.dist < 4.5 && !slot.moving;
+      const isMessenger = messengerNpcId !== null && n.id === messengerNpcId;
+      const waving = isMessenger || (slot.dist < 4.5 && !slot.moving);
       const sw = slot.swing;
 
       rig.legLPivot.rotation.x = sw;
       rig.legRPivot.rotation.x = -sw;
       rig.kneeLPivot.rotation.x = sw > 0 ? sw * 0.45 : 0;
       rig.kneeRPivot.rotation.x = -sw > 0 ? -sw * 0.45 : 0;
-      rig.armLPivot.rotation.x = waving ? -2.2 : -sw * 0.85;
-      rig.armLPivot.rotation.z = waving ? 0.35 + Math.sin(elapsed * 8) * 0.25 : 0;
-      rig.armRPivot.rotation.x = sw * 0.85;
+      rig.armLPivot.rotation.x = waving ? -2.35 : -sw * 0.85;
+      rig.armLPivot.rotation.z = waving ? 0.35 + Math.sin(elapsed * 12) * 0.3 : 0;
+      rig.armRPivot.rotation.x = isMessenger ? -2.35 : sw * 0.85;
+      rig.armRPivot.rotation.z = isMessenger ? -0.35 - Math.sin(elapsed * 12) * 0.3 : 0;
       animateBlink(rig, elapsed, n.phase);
-      animateMouthTalk(rig, talking, elapsed);
+      animateMouthTalk(rig, talking || isMessenger, elapsed);
     }
 
     // AGGRESSIVE Badmash & Boss AI (they spot, taunt, chase, WIND UP, LUNGE & HIT BACK!)
@@ -376,18 +404,34 @@ export class NPCSystem {
       if (!vis) continue;
 
       if (bm.defeated) {
+        // Smooth ragdoll-style backward KO fall before disappearing!
+        const ko = bm.koTimer ?? 0;
+        if (ko > 0) {
+          bm.koTimer = Math.max(0, ko - dt);
+          vis.root.visible = true;
+          const fallP = Math.min(1, (1.35 - bm.koTimer) * 2.2);
+          vis.rig.root.rotation.x = -fallP * (Math.PI * 0.48);
+          vis.root.position.set(bm.x, fallP * 0.16, bm.z);
+          vis.hpBg.visible = false;
+        } else {
+          vis.root.visible = false;
+        }
         bm.respawnTimer -= dt;
-        vis.root.visible = false;
         if (bm.respawnTimer <= 0) {
           bm.defeated = false;
+          bm.koTimer = 0;
           bm.hp = bm.maxHp;
           bm.x = bm.homeX;
           bm.z = bm.homeZ;
+          vis.rig.root.rotation.x = 0;
+          vis.hpBg.visible = true;
           vis.root.visible = true;
         }
         continue;
       }
 
+      vis.rig.root.rotation.x = 0;
+      vis.hpBg.visible = true;
       vis.root.visible = true;
       bm.hitFlash = Math.max(0, bm.hitFlash - dt * 5);
       vis.rig.topMat.color.setHex(bm.hitFlash > 0.1 ? 0xff4444 : bm.isBoss ? 0x7f1d1d : 0x262626);
@@ -519,6 +563,7 @@ export class NPCSystem {
 
     if (best.hp <= 0) {
       best.defeated = true;
+      best.koTimer = 1.35;
       best.respawnTimer = 45;
       return { hit: best, defeated: true };
     }
@@ -539,6 +584,7 @@ export class NPCSystem {
     bm.z += (dz / d) * knock;
     if (bm.hp <= 0) {
       bm.defeated = true;
+      bm.koTimer = 1.35;
       bm.respawnTimer = 45;
       return { hit: bm, defeated: true };
     }

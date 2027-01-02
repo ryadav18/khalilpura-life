@@ -16,7 +16,27 @@ import { PlayerController } from './playerController';
 import { createSkyDome } from './shaders';
 import { clearSave, loadSave, writeSave } from './storage';
 import { createTextureBundle } from './textures';
-import type { CropType, FloatingPopup, GroundSurface, HudSnapshot, InteractableDef, SaveData, VehicleDef, WeatherType } from './types';
+import {
+  COLOR_PRESETS,
+  DEFAULT_SETTINGS,
+  FPS_PRESETS,
+  GRAPHICS_PRESETS,
+  type ButtonLayoutItem,
+  type CustomizableBtnId,
+  type GameSettings,
+  type HeadlightMode,
+} from './settings';
+import type {
+  CropType,
+  DistressEvent,
+  FloatingPopup,
+  GroundSurface,
+  HudSnapshot,
+  InteractableDef,
+  SaveData,
+  VehicleDef,
+  WeatherType,
+} from './types';
 import { buildKhalilpuraScene, type BuiltVillage } from './villageBuilder';
 import { WeatherSystem } from './weatherSystem';
 import { generateKhalilpuraWorld, type WorldData } from './worldData';
@@ -25,6 +45,7 @@ const WEATHER_ORDER: WeatherType[] = ['dhoop', 'badal', 'barish', 'kohra', 'aand
 
 export class GameEngine {
   public readonly world: WorldData;
+  private canvasEl: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -39,6 +60,7 @@ export class GameEngine {
 
   private rafId = 0;
   private lastTs = 0;
+  private lastRenderTs = 0;
   private elapsed = 0;
   private fpsAccum = 0;
   private fpsFrames = 0;
@@ -53,6 +75,9 @@ export class GameEngine {
   private impactRingLife = 0;
   private damageFlash = 0;
   private storyCutIn: { level: number; title: string; story: string; timer: number } | null = null;
+  private activeDistress: DistressEvent | null = null;
+  private distressTimer = 22;
+  private exhaustAccum = 0;
   private bumpCooldown = 0;
   private dustParticles: Array<{ mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number }> = [];
   private dustGroup = new THREE.Group();
@@ -62,11 +87,14 @@ export class GameEngine {
   private floatingList: Array<{ id: number; text: string; color: string; wx: number; wy: number; wz: number; life: number }> = [];
   private popupSeq = 0;
   private dialogueSeq = 0;
+  private settings: GameSettings = { ...DEFAULT_SETTINGS, buttonLayout: {} };
+  private vehSpotLight: THREE.SpotLight;
 
   // Input state (multi-touch independent!)
   public inputX = 0;
   public inputY = 0;
   public sprinting = false;
+  public boostPressed = false;
 
   // Game state
   private started = false;
@@ -85,10 +113,16 @@ export class GameEngine {
   private onHud: (snap: HudSnapshot) => void;
 
   constructor(canvas: HTMLCanvasElement, onHud: (snap: HudSnapshot) => void) {
+    this.canvasEl = canvas;
     this.onHud = onHud;
     this.world = generateKhalilpuraWorld();
     const loaded = loadSave();
     this.state = loaded ? this.migrateSave(loaded) : this.createFreshState(1, 'Raju Yadav');
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...(this.state.settings || {}),
+      buttonLayout: { ...(this.state.settings?.buttonLayout || {}) },
+    };
     this.audio.setMuted(this.state.muted);
     this.audio.setSpeechEnabled(this.state.speechEnabled);
     this.syncPlotsFromSave();
@@ -102,7 +136,13 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 500);
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 620);
+
+    // Dynamic headlight SpotLight attached to active vehicle!
+    this.vehSpotLight = new THREE.SpotLight('#fff0b3', 0, 26, Math.PI / 5.2, 0.55, 1.4);
+    this.vehSpotLight.castShadow = false;
+    this.scene.add(this.vehSpotLight);
+    this.scene.add(this.vehSpotLight.target);
 
     const sky = createSkyDome();
     this.skyUniforms = sky.uniforms;
@@ -161,9 +201,93 @@ export class GameEngine {
     if (m) this.setWaypoint(m.waypoint.x, m.waypoint.z, m.waypoint.label, true);
 
     window.addEventListener('resize', this.handleResize);
+    this.applySettings();
     this.lastTs = performance.now();
+    this.lastRenderTs = this.lastTs;
     this.emitHud();
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  public applySettings(): void {
+    const g = GRAPHICS_PRESETS[this.settings.graphicsMode];
+    const c = COLOR_PRESETS[this.settings.colorMode];
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(Math.min(dpr, g.pixelRatioCap));
+    this.renderer.shadowMap.enabled = g.shadows;
+    this.sunLight.castShadow = g.shadows;
+    if (this.sunLight.shadow.mapSize.x !== g.shadowSize) {
+      this.sunLight.shadow.mapSize.set(g.shadowSize, g.shadowSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.sunLight.shadow.camera.left = -g.shadowRange;
+    this.sunLight.shadow.camera.right = g.shadowRange;
+    this.sunLight.shadow.camera.top = g.shadowRange;
+    this.sunLight.shadow.camera.bottom = -g.shadowRange;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.camera.far = g.farClip;
+    this.camera.updateProjectionMatrix();
+    this.renderer.toneMappingExposure = g.exposureBoost * c.exposure;
+    this.canvasEl.style.filter = c.cssFilter;
+    this.weatherSys.setRainCap(g.rainCount);
+    this.npcs.setHeroRigCap(g.heroRigs);
+  }
+
+  public updateSettings(patch: Partial<GameSettings>): void {
+    this.settings = {
+      ...this.settings,
+      ...patch,
+      buttonLayout: patch.buttonLayout ? { ...patch.buttonLayout } : this.settings.buttonLayout,
+    };
+    this.state.settings = this.settings;
+    this.applySettings();
+    this.persist();
+    this.emitHud();
+  }
+
+  public cycleHeadlightMode(): void {
+    const order: HeadlightMode[] = ['auto', 'low', 'high', 'off'];
+    const idx = order.indexOf(this.settings.headlightMode);
+    const next = order[(idx + 1) % order.length];
+    this.updateSettings({ headlightMode: next });
+    this.showToast(`Headlight: ${next.toUpperCase()}`, 'info');
+  }
+
+  public saveButtonLayout(layout: Partial<Record<CustomizableBtnId, ButtonLayoutItem>>): void {
+    this.updateSettings({ buttonLayout: layout });
+    this.showToast('Custom Button Layout Save ho gaya!', 'good');
+  }
+
+  public resetButtonLayout(): void {
+    this.updateSettings({ buttonLayout: {} });
+    this.showToast('Buttons Default Position par aa gaye!', 'info');
+  }
+
+  public triggerDistressEvent(): void {
+    const living = this.world.badmashSeeds.filter((b) => !b.defeated);
+    if (living.length === 0) return;
+    const targetBm = living.find((b) => !b.isBoss && Math.hypot(b.x - this.player.x, b.z - this.player.z) < 110) || living[0];
+    // Pick a villager 12-28m from player to sprint up and report!
+    const candidates = this.npcs.npcs.filter((n) => {
+      const d = Math.hypot(n.x - this.player.x, n.z - this.player.z);
+      return d >= 10 && d <= 36;
+    });
+    const messenger = candidates[Math.floor(Math.random() * candidates.length)] || this.npcs.npcs[0];
+    const loc = this.world.getAreaName(targetBm.x, targetBm.z);
+    this.activeDistress = {
+      id: `dist_${Date.now()}`,
+      badmashId: targetBm.id,
+      badmashName: targetBm.name.replace(/\s*\(BOSS\)/i, ''),
+      messengerId: messenger.id,
+      messengerName: messenger.name.split(' ')[0],
+      locationName: loc,
+      x: targetBm.x,
+      z: targetBm.z,
+      phase: 'running',
+      rewardRs: targetBm.isBoss ? 400 : 220,
+    };
+    this.showToast(`${messenger.name.split(' ')[0]} bhaag kar aapke paas aa raha hai!`, 'warn');
+    this.emitHud();
   }
 
   private migrateSave(s: SaveData): SaveData {
@@ -183,6 +307,11 @@ export class GameEngine {
       currentMissionIdx: Math.min(Math.max(0, s.currentMissionIdx ?? 0), STORY_MISSIONS.length),
       missionProgress: s.missionProgress ?? 0,
       completedMissions: s.completedMissions ?? [],
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...(s.settings || {}),
+        buttonLayout: { ...(s.settings?.buttonLayout || {}) },
+      },
     };
   }
 
@@ -542,7 +671,7 @@ export class GameEngine {
     this.emitHud();
   }
 
-  private handleBadmashDefeat(hit: { name: string; x: number; z: number; isBoss?: boolean }): void {
+  private handleBadmashDefeat(hit: { id?: string; name: string; x: number; z: number; isBoss?: boolean }): void {
     const reward = hit.isBoss ? 500 : 85 + Math.floor(Math.random() * 45);
     this.state.rupees += reward;
     this.state.badmashDefeated++;
@@ -551,10 +680,27 @@ export class GameEngine {
     this.audio.playCoin();
     this.spawnImpactBurst(hit.x, 1.3, hit.z, hit.isBoss ? 0xfacc15 : 0x4ade80, 12);
     this.addPopup(`+₹${reward} ${hit.isBoss ? 'BOSS KO!' : 'VICTORY!'}`, hit.isBoss ? '#facc15' : '#4ade80', hit.x, 3.0, hit.z);
-    this.showToast(
-      hit.isBoss ? `KAMAAL! ${hit.name} haar gaya! Khalilpura Hero +₹${reward}!` : `${hit.name} bhag gaya! Inam +₹${reward}`,
-      'good',
-    );
+
+    if (this.activeDistress && hit.id && hit.id === this.activeDistress.badmashId) {
+      const dr = this.activeDistress.rewardRs;
+      this.state.rupees += dr;
+      this.state.karma += 25;
+      this.gainXp(120);
+      this.activeDistress = null;
+      this.village.alertBeacon.visible = false;
+      this.village.messengerBeacon.visible = false;
+      this.clearWaypoint();
+      this.addPopup(`RESCUE +₹${dr}!`, '#38bdf8', hit.x, 3.6, hit.z);
+      this.showToast(`Shabash Hero! Gaon walon ko ${hit.name} se bacha liya! Extra +₹${dr}!`, 'good');
+      if (this.state.speechEnabled) {
+        this.audio.speak(`Wah ${this.state.playerName}! Aapne gaon walon ko bacha liya!`, 'M');
+      }
+    } else {
+      this.showToast(
+        hit.isBoss ? `KAMAAL! ${hit.name} haar gaya! Khalilpura Hero +₹${reward}!` : `${hit.name} KO! Inam +₹${reward}`,
+        'good',
+      );
+    }
     if (hit.isBoss) {
       this.checkMissionEvent('defeat_boss');
     }
@@ -566,57 +712,62 @@ export class GameEngine {
     this.player.jump();
   }
 
-  // COMBAT: Mukka (Punch) & Danda (Bamboo Lathi)
-  public triggerAttack(kind: 'punch' | 'danda'): void {
+  // COMBAT: 3-Hit Mukka, Laat (Kick), Lathi (Danda), and Mid-Air Jump-Slam!
+  public triggerAttack(kind: 'punch' | 'danda' | 'kick'): void {
     this.audio.unlock();
     if (this.player.activeVehicle || this.busyAction || this.combatCooldown > 0) return;
     if (kind === 'danda' && !this.state.hasDanda) {
       this.showToast('Kirana Dukan se Bamboo Danda kharido (₹110)!', 'warn');
       return;
     }
+    const airborne = !this.player.onGround;
+    const effKind: 'punch' | 'danda' | 'kick' | 'jump_slam' = airborne ? 'jump_slam' : kind;
+
     if (this.state.stats.stamina < 8) {
       this.showToast('Thak gaye! Thoda aaram karo ya Quick Heal / Sattu lo.', 'warn');
       return;
     }
 
     this.player.blocking = false;
-    this.state.stats.stamina = Math.max(0, this.state.stats.stamina - (kind === 'danda' ? 12 : 7));
-    this.combatCooldown = kind === 'danda' ? 0.42 : 0.28;
-    this.player.startAttack(kind);
+    this.state.stats.stamina = Math.max(0, this.state.stats.stamina - (effKind === 'jump_slam' ? 14 : effKind === 'danda' ? 12 : effKind === 'kick' ? 10 : 7));
+    this.combatCooldown = effKind === 'jump_slam' ? 0.5 : effKind === 'danda' ? 0.42 : effKind === 'kick' ? 0.36 : 0.26;
+    this.player.startAttack(effKind);
 
-    if (kind === 'danda') this.audio.playDandaSwing();
+    if (effKind === 'danda' || effKind === 'jump_slam') this.audio.playDandaSwing();
     else this.audio.playPunchSwing();
 
     // Check Akhara punching sack!
     const bagDist = Math.hypot(this.player.x + 36, this.player.z + 60);
-    if (bagDist < 3.6) {
-      this.bagSwing = 1.1;
+    if (bagDist < 3.8) {
+      this.bagSwing = effKind === 'jump_slam' ? 1.5 : 1.1;
       this.audio.playDandaHit();
-      this.player.camShake = 0.25;
+      this.player.camShake = 0.28;
       this.state.stats.happiness += 5;
-      this.gainXp(8);
-      this.spawnImpactBurst(-36, 1.8, -60, 0xfbbf24, 6);
-      this.addPopup('TRAINING +8 XP', '#ffd166', -36, 2.5, -60);
+      this.gainXp(effKind === 'jump_slam' ? 14 : 8);
+      this.spawnImpactBurst(-36, 1.8, -60, 0xfbbf24, 7);
+      this.addPopup(`TRAINING +${effKind === 'jump_slam' ? 14 : 8} XP`, '#ffd166', -36, 2.5, -60);
       this.haptic();
       this.emitHud();
       return;
     }
 
     // Check Badmash & Boss Fighters
-    const range = kind === 'danda' ? 3.8 : 2.6;
-    const damage = kind === 'danda' ? 32 : 18;
-    const knock = kind === 'danda' ? 2.4 : 1.3;
+    const range = effKind === 'jump_slam' ? 4.4 : effKind === 'danda' ? 3.9 : effKind === 'kick' ? 3.25 : 2.7;
+    const damage = effKind === 'jump_slam' ? (kind === 'danda' ? 48 : 38) : effKind === 'danda' ? 34 : effKind === 'kick' ? 25 : 19;
+    const knock = effKind === 'jump_slam' ? 4.0 : effKind === 'kick' ? 3.3 : effKind === 'danda' ? 2.5 : 1.4;
+    const label = effKind === 'jump_slam' ? 'JUMP SLAM!' : effKind === 'danda' ? 'LATHI!' : effKind === 'kick' ? 'LAAT!' : 'MUKKA!';
+
     const res = this.npcs.hitBadmashInRange(this.player.x, this.player.z, this.player.yaw, range, damage, knock);
     if (res.hit) {
-      if (kind === 'danda') this.audio.playDandaHit();
+      if (effKind === 'danda' || effKind === 'jump_slam') this.audio.playDandaHit();
       else this.audio.playPunchHit();
-      this.hitStopTimer = 0.045;
-      this.player.camShake = kind === 'danda' ? 0.65 : 0.42;
+      this.hitStopTimer = effKind === 'jump_slam' ? 0.075 : 0.045;
+      this.player.camShake = effKind === 'jump_slam' ? 0.85 : effKind === 'danda' ? 0.65 : effKind === 'kick' ? 0.55 : 0.42;
       this.impactRingLife = 1.0;
       this.village.impactRing.position.set(res.hit.x, 0.2, res.hit.z);
-      this.spawnImpactBurst(res.hit.x, 1.25, res.hit.z, kind === 'danda' ? 0xfbbf24 : 0xfb7185, 8);
+      this.spawnImpactBurst(res.hit.x, 1.25, res.hit.z, effKind === 'jump_slam' ? 0xfacc15 : effKind === 'danda' ? 0xfbbf24 : effKind === 'kick' ? 0x38bdf8 : 0xfb7185, effKind === 'jump_slam' ? 14 : 8);
       this.haptic();
-      this.addPopup(`-${damage} ${kind === 'danda' ? 'DANDA!' : 'MUKKA!'}`, '#ff6b6b', res.hit.x, 2.4, res.hit.z);
+      this.addPopup(`-${damage} ${label}`, effKind === 'jump_slam' ? '#facc15' : '#ff6b6b', res.hit.x, 2.5, res.hit.z);
 
       if (res.defeated) {
         this.handleBadmashDefeat(res.hit);
@@ -1353,6 +1504,14 @@ export class GameEngine {
 
   private loop = (ts: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
+
+    // FPS Mode frame-pacing limiter (Battery 24 .. Ultra Extreme 120)
+    const targetFps = FPS_PRESETS[this.settings.fpsMode].cap;
+    if (this.started && ts - this.lastRenderTs < 1000 / targetFps - 1.5) {
+      return;
+    }
+    this.lastRenderTs = ts;
+
     const rawDt = (ts - this.lastTs) / 1000;
     this.lastTs = ts;
     const dt = Math.min(rawDt, 0.05);
@@ -1368,7 +1527,7 @@ export class GameEngine {
 
     if (!this.started) {
       const a = this.elapsed * 0.14;
-      this.camera.position.set(Math.cos(a) * 44, 17, Math.sin(a) * 44);
+      this.camera.position.set(Math.cos(a) * 52, 18, Math.sin(a) * 52);
       this.camera.lookAt(8, 3, -6);
       this.npcs.update(
         dt, this.elapsed, this.state.timeOfDay, this.state.weather,
@@ -1400,7 +1559,59 @@ export class GameEngine {
         if (this.storyCutIn.timer <= 0) this.storyCutIn = null;
       }
 
-      // Animate pooled 3D dust / spark impact particles
+      // Dynamic Village Distress Event ("Gunde pareshan kar rahe hain -> villager bhaag kar batata hai!")
+      if (!this.activeDistress && !this.busyAction) {
+        this.distressTimer -= Math.min(rawDt, 0.2);
+        if (this.distressTimer <= 0) {
+          this.distressTimer = 58 + Math.random() * 25;
+          this.triggerDistressEvent();
+        }
+      } else if (this.activeDistress) {
+        const bm = this.world.badmashSeeds.find((b) => b.id === this.activeDistress!.badmashId);
+        if (!bm || bm.defeated) {
+          this.activeDistress = null;
+          this.village.alertBeacon.visible = false;
+          this.village.messengerBeacon.visible = false;
+        } else {
+          this.activeDistress.x = bm.x;
+          this.activeDistress.z = bm.z;
+          this.village.alertBeacon.visible = true;
+          this.village.alertBeacon.position.set(bm.x, 0, bm.z);
+          this.village.alertBeacon.rotation.y += dt * 2.4;
+          const sPulse = 1 + Math.sin(this.elapsed * 6) * 0.14;
+          this.village.alertBeacon.scale.set(sPulse, 1, sPulse);
+
+          if (this.activeDistress.phase === 'running') {
+            const msgNpc = this.npcs.getNPCById(this.activeDistress.messengerId);
+            if (msgNpc) {
+              this.village.messengerBeacon.visible = true;
+              this.village.messengerBeacon.position.set(msgNpc.x, Math.sin(this.elapsed * 7) * 0.12, msgNpc.z);
+              this.village.messengerBeacon.rotation.y += dt * 3.0;
+              if (Math.hypot(msgNpc.x - this.player.x, msgNpc.z - this.player.z) < 5.6) {
+                this.activeDistress.phase = 'reported';
+                this.village.messengerBeacon.visible = false;
+                const alertLine = `Arre ${this.state.playerName} bhai, bachao! ${this.activeDistress.badmashName} ${this.activeDistress.locationName} par gaon walon ko pareshan kar raha hai! Jaldi chalo!`;
+                this.activeDialogue = {
+                  npcName: msgNpc.name,
+                  role: 'MADAD KI PUKAAR!',
+                  text: alertLine,
+                  friendship: Math.min(100, msgNpc.friendship + 10),
+                  seq: ++this.dialogueSeq,
+                };
+                this.npcs.setTalking(msgNpc.id, 6.0, this.elapsed);
+                this.audio.speak(alertLine, msgNpc.gender);
+                this.setWaypoint(bm.x, bm.z, `BACHAO: ${this.activeDistress.badmashName}`, true);
+                this.showToast(`BACHAO! ${this.activeDistress.badmashName} @ ${this.activeDistress.locationName} (+₹${this.activeDistress.rewardRs})`, 'warn');
+              }
+            }
+          }
+        }
+      } else {
+        this.village.alertBeacon.visible = false;
+        this.village.messengerBeacon.visible = false;
+      }
+
+      // Animate pooled 3D dust / spark / exhaust particles
       for (const p of this.dustParticles) {
         if (p.life <= 0) continue;
         p.life -= dt;
@@ -1408,7 +1619,7 @@ export class GameEngine {
           p.mesh.visible = false;
           continue;
         }
-        p.vy -= 9.5 * dt;
+        p.vy -= 9.0 * dt;
         p.mesh.position.x += p.vx * dt;
         p.mesh.position.y = Math.max(0.08, p.mesh.position.y + p.vy * dt);
         p.mesh.position.z += p.vz * dt;
@@ -1506,12 +1717,40 @@ export class GameEngine {
       this.village.ceilingFan.rotation.y += dt * 7.5;
       this.village.homeInteriorLight.intensity = inHome || this.state.timeOfDay > 18 || this.state.timeOfDay < 6 ? 3.2 : 1.0;
 
-      // Toggle vehicle headlight beams based on night/rain/fog
-      const beamsOn = this.state.timeOfDay > 17.5 || this.state.timeOfDay < 6.5 || this.state.weather === 'barish' || this.state.weather === 'kohra';
+      // Headlight Mode (AUTO / LOW / HIGH / OFF) + real SpotLight attached to driven vehicle!
+      const autoOn = this.state.timeOfDay > 17.5 || this.state.timeOfDay < 6.5 || this.state.weather === 'barish' || this.state.weather === 'kohra';
+      const hlMode = this.settings.headlightMode;
+      const activeLightOn = hlMode === 'low' || hlMode === 'high' || (hlMode === 'auto' && autoOn);
+      const isHigh = hlMode === 'high';
       this.village.vehicleMeshes.forEach((vm, id) => {
-        const beam = vm.getObjectByName('headlight_beam');
-        if (beam) beam.visible = beamsOn && (this.player.activeVehicle?.id === id || this.state.timeOfDay > 18.5);
+        const isDriven = this.player.activeVehicle?.id === id;
+        const showBeam = isDriven ? activeLightOn : autoOn && this.state.timeOfDay > 18.5;
+        const beam = vm.getObjectByName('headlight_beam') as THREE.Mesh | undefined;
+        const glow = vm.getObjectByName('headlight_glow') as THREE.Mesh | undefined;
+        if (beam) {
+          beam.visible = showBeam;
+          const bMat = beam.material as THREE.MeshBasicMaterial;
+          bMat.opacity = isHigh ? 0.25 : 0.14;
+          beam.scale.set(isHigh ? 1.25 : 1.0, isHigh ? 1.35 : 1.0, isHigh ? 1.2 : 1.0);
+        }
+        if (glow) {
+          glow.visible = showBeam;
+          (glow.material as THREE.MeshBasicMaterial).opacity = isHigh ? 0.34 : 0.2;
+        }
       });
+
+      if (this.player.activeVehicle && activeLightOn) {
+        const av = this.player.activeVehicle;
+        const fx = Math.sin(av.yaw);
+        const fz = Math.cos(av.yaw);
+        this.vehSpotLight.position.set(av.x + fx * 1.2, 1.35, av.z + fz * 1.2);
+        this.vehSpotLight.target.position.set(av.x + fx * 14, 0.05, av.z + fz * 14);
+        this.vehSpotLight.target.updateMatrixWorld();
+        this.vehSpotLight.intensity = isHigh ? 52 : 28;
+        this.vehSpotLight.distance = isHigh ? 36 : 22;
+      } else {
+        this.vehSpotLight.intensity = 0;
+      }
 
       // Akhara punching bag sway & impact ring fade
       this.bagSwing *= Math.max(0, 1 - dt * 3.5);
@@ -1531,7 +1770,7 @@ export class GameEngine {
         this.village.waypointMarker.rotation.y += dt * 1.4;
       }
 
-      // Player physics + solid object/NPC/vehicle collisions + surface-aware footsteps + soft engine audio
+      // Player physics + exact seating + Boost + Steer Sensitivity + collisions!
       const stage = getLifeStage(this.state.ageYears);
       this.player.update(
         dt, this.elapsed, this.inputX, this.inputY, this.sprinting, stage,
@@ -1562,7 +1801,22 @@ export class GameEngine {
             }
           }
         },
+        this.boostPressed,
+        this.settings.steerSensitivity,
       );
+
+      // Tire dust & Turbo Boost exhaust trail!
+      if (this.player.activeVehicle && Math.abs(this.player.activeVehicle.speed) > 3.0) {
+        this.exhaustAccum += dt;
+        const rate = this.player.boosting ? 0.045 : 0.14;
+        if (this.exhaustAccum >= rate) {
+          this.exhaustAccum = 0;
+          const v = this.player.activeVehicle;
+          const rearX = v.x - Math.sin(v.yaw) * 1.05;
+          const rearZ = v.z - Math.cos(v.yaw) * 1.05;
+          this.spawnImpactBurst(rearX, 0.35, rearZ, this.player.boosting ? 0xf97316 : 0xc9b497, this.player.boosting ? 2 : 1);
+        }
+      }
 
       this.currentSurface = this.world.getSurfaceAt(this.player.x, this.player.z, this.state.weather === 'barish');
       if (this.player.activeVehicle) {
@@ -1609,7 +1863,7 @@ export class GameEngine {
             this.audio.playPunchHit();
             this.spawnImpactBurst(this.player.x, 1.25, this.player.z, 0xef4444, 8);
             this.addPopup(`-${dmg}`, '#ef4444', this.player.x, 2.35, this.player.z);
-            this.showToast(`${name} ne maara! Block (Shield) ya Danda se jawab do!`, 'warn');
+            this.showToast(`${name} ne maara! Block (Shield) ya Laat/Danda se jawab do!`, 'warn');
             this.haptic();
 
             // Knockout Recovery at Apna Ghar Charpai!
@@ -1637,6 +1891,7 @@ export class GameEngine {
             this.showToast(`${name}: "${text}"`, 'warn');
           }
         },
+        this.activeDistress?.phase === 'running' ? this.activeDistress.messengerId : null,
       );
       this.weatherSys.update(
         dt, this.elapsed, this.state.timeOfDay, this.state.weather,
@@ -1736,6 +1991,9 @@ export class GameEngine {
             speedKmh: Math.round(Math.abs(this.player.activeVehicle.speed) * 3.1),
           }
         : null,
+      boostFuel: this.player.boostFuel,
+      boosting: this.player.boosting,
+      headlightMode: this.settings.headlightMode,
       inInterior,
       doorOpen: this.state.doorOpen,
       windowOpen: this.state.windowOpen,
@@ -1760,6 +2018,7 @@ export class GameEngine {
       storyCutIn: this.storyCutIn
         ? { level: this.storyCutIn.level, title: this.storyCutIn.title, story: this.storyCutIn.story }
         : null,
+      activeDistress: this.activeDistress ? { ...this.activeDistress } : null,
       busyAction: this.busyAction
         ? { label: this.busyAction.label, progress: Math.min(1, this.busyAction.timer / this.busyAction.duration) }
         : null,
@@ -1790,6 +2049,7 @@ export class GameEngine {
       playerYaw: this.player.yaw,
       activeDialogue: this.activeDialogue,
       floatingPopups,
+      settings: { ...this.settings, buttonLayout: { ...this.settings.buttonLayout } },
       shopMode: this.shopMode,
       plots: this.world.plots,
     });

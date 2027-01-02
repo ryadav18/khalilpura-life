@@ -22,11 +22,13 @@ export class PlayerController {
   public dandaEquipped = false;
   public talking = false;
   public blocking = false;
+  public boostFuel = 100;
+  public boosting = false;
   public knockX = 0;
   public knockZ = 0;
 
   // Combat & camera feel
-  private attackKind: 'none' | 'punch' | 'danda' = 'none';
+  private attackKind: 'none' | 'punch' | 'danda' | 'kick' | 'jump_slam' = 'none';
   private attackTimer = 0;
   private attackDuration = 0.28;
   private comboStep = 0;
@@ -85,17 +87,23 @@ export class PlayerController {
 
   public jump(): void {
     if (this.onGround && !this.isBusy && !this.activeVehicle) {
-      this.vy = 6.9;
+      this.vy = 7.4;
       this.onGround = false;
     }
   }
 
-  public startAttack(kind: 'punch' | 'danda'): void {
+  public startAttack(kind: 'punch' | 'danda' | 'kick' | 'jump_slam'): void {
     this.attackKind = kind;
-    this.attackDuration = kind === 'danda' ? 0.36 : 0.24;
+    this.attackDuration = kind === 'danda' ? 0.36 : kind === 'jump_slam' ? 0.44 : kind === 'kick' ? 0.32 : 0.24;
     this.attackTimer = this.attackDuration;
     this.comboStep = (this.comboStep + 1) % 3;
     if (kind === 'danda') this.dandaEquipped = true;
+    // Slight forward combat lunge for punch/kick feel!
+    if (!this.activeVehicle) {
+      const lunge = kind === 'jump_slam' ? 3.8 : kind === 'kick' ? 2.6 : 1.5;
+      this.knockX += Math.sin(this.yaw) * lunge;
+      this.knockZ += Math.cos(this.yaw) * lunge;
+    }
   }
 
   public applyKnockback(dx: number, dz: number, strength = 6.5): void {
@@ -116,6 +124,8 @@ export class PlayerController {
     doorOpen: boolean,
     vehicleMeshes: Map<string, THREE.Group>,
     onBump?: (kind: 'wall' | 'npc' | 'badmash' | 'animal' | 'vehicle', name: string, heavy: boolean, bx: number, bz: number) => void,
+    boostPressed = false,
+    steerSensitivity = 1.0,
   ): void {
     this.applyStage(stage);
     this.manualCamCooldown = Math.max(0, this.manualCamCooldown - dt);
@@ -127,7 +137,7 @@ export class PlayerController {
 
     let speedNorm = 0;
 
-    // Apply decaying knockback recoil
+    // Apply decaying knockback / lunge recoil
     if (Math.hypot(this.knockX, this.knockZ) > 0.15 && !this.activeVehicle) {
       const kRes = this.resolveCollisions(this.x + this.knockX * dt, this.z + this.knockZ * dt, world, doorOpen, this.radius);
       this.x = kRes.x;
@@ -142,19 +152,32 @@ export class PlayerController {
       const steer = Math.abs(inputX) > 0.06 ? inputX : 0;
       const braking = throttle < -0.1 && v.speed > 0.6;
 
-      if (throttle > 0) {
-        v.speed += v.accel * throttle * dt;
-      } else if (throttle < 0) {
-        v.speed += (v.speed > 0.5 ? v.accel * 2.1 : v.accel * 0.6) * throttle * dt;
+      // Turbo / Nitro Boost!
+      this.boosting = boostPressed && this.boostFuel > 3 && throttle >= 0;
+      if (this.boosting) {
+        this.boostFuel = Math.max(0, this.boostFuel - dt * 34);
+        this.camShake = Math.max(this.camShake, 0.12);
       } else {
-        v.speed *= Math.max(0, 1 - dt * 2.4);
+        this.boostFuel = Math.min(100, this.boostFuel + dt * 16);
+      }
+
+      const maxSpd = this.boosting ? v.maxSpeed * 1.44 : v.maxSpeed;
+      const effAccel = this.boosting ? v.accel * 1.85 : v.accel;
+
+      if (throttle > 0 || this.boosting) {
+        const drive = this.boosting ? Math.max(1, throttle) : throttle;
+        v.speed += effAccel * drive * dt;
+      } else if (throttle < 0) {
+        v.speed += (v.speed > 0.5 ? v.accel * 2.3 : v.accel * 0.65) * throttle * dt;
+      } else {
+        v.speed *= Math.max(0, 1 - dt * 2.2);
         if (Math.abs(v.speed) < 0.08) v.speed = 0;
       }
-      v.speed = THREE.MathUtils.clamp(v.speed, -v.maxSpeed * 0.35, v.maxSpeed);
+      v.speed = THREE.MathUtils.clamp(v.speed, -v.maxSpeed * 0.36, maxSpd);
 
       if (Math.abs(v.speed) > 0.25) {
         const dirSign = v.speed >= 0 ? 1 : -1;
-        v.yaw -= steer * v.turnRate * dirSign * Math.min(1, Math.abs(v.speed) / 4.5) * dt;
+        v.yaw -= steer * v.turnRate * steerSensitivity * dirSign * Math.min(1, Math.abs(v.speed) / 4.2) * dt;
       }
 
       const vx = Math.sin(v.yaw) * v.speed * dt;
@@ -167,12 +190,12 @@ export class PlayerController {
         const heavy = Math.abs(v.speed) > 9.0;
         this.camShake = Math.max(this.camShake, heavy ? 0.55 : 0.25);
         onBump?.('wall', 'Deewar', heavy, next.x, next.z);
-        v.speed = -v.speed * 0.25; // Solid bounce rebound!
+        v.speed = -v.speed * 0.25;
       }
       v.x = next.x;
       v.z = next.z;
 
-      // Solid vehicle ↔ Badmash / Villagers / Cows / Dogs collisions!
+      // Solid vehicle ↔ Badmash / Villagers collisions!
       if (Math.abs(v.speed) > 1.0) {
         for (const bm of world.badmashSeeds) {
           if (bm.defeated) continue;
@@ -213,14 +236,14 @@ export class PlayerController {
         const bump = this.isMoving ? Math.sin(elapsed * 22) * (onRoad === 'pakki' ? 0.008 : onRoad === 'gali' ? 0.028 : 0.044) * speedNorm : 0;
         vm.position.set(v.x, bump, v.z);
         vm.rotation.y = v.yaw;
-        const leanTarget = v.kind === 'cycle' || v.kind === 'bike' ? -steer * 0.24 * speedNorm : 0;
+        const leanTarget = v.kind === 'cycle' || v.kind === 'bike' ? -steer * 0.26 * Math.min(1, speedNorm) : 0;
         vm.rotation.z = THREE.MathUtils.lerp(vm.rotation.z, leanTarget, Math.min(1, dt * 8));
         vm.children.forEach((ch) => {
           if (ch.name === 'wheel_f' || ch.name === 'wheel_r') {
             ch.rotation.x += v.speed * dt * 2.2;
           } else if (ch.name === 'brake_light') {
             const mat = (ch as THREE.Mesh).material as THREE.MeshStandardMaterial;
-            mat.emissiveIntensity = braking ? 2.4 : 0.45;
+            mat.emissiveIntensity = braking ? 2.6 : 0.45;
           }
         });
       }
@@ -230,20 +253,45 @@ export class PlayerController {
         let diff = desiredCam - this.camYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.camYaw += diff * Math.min(1, dt * 4.2);
+        this.camYaw += diff * Math.min(1, dt * 4.5);
       }
 
-      this.rig.bodyGroup.position.y = v.kind === 'tractor' ? 1.55 : v.kind === 'auto' ? 1.05 : 1.08;
-      this.rig.bodyGroup.rotation.x = v.kind === 'bike' ? 0.25 : 0.08;
-      this.rig.legLPivot.rotation.x = -1.1;
-      this.rig.legRPivot.rotation.x = -1.1;
-      this.rig.kneeLPivot.rotation.x = 1.1;
-      this.rig.kneeRPivot.rotation.x = 1.1;
-      this.rig.armLPivot.rotation.x = -0.95;
-      this.rig.armRPivot.rotation.x = -0.95;
+      // EXACT per-vehicle seating alignment (scaled cleanly so Bachpan & Jawani BOTH sit flush on the seat!)
+      const sc = this.rig.root.scale.y || 1;
+      const seatPose =
+        v.kind === 'cycle'
+          ? { seatTop: 1.11, seatZ: -0.34, torsoX: 0.24, legX: -0.78, kneeX: 0.94, spread: 0.14, armX: -1.16, elbowX: -0.3 }
+          : v.kind === 'bike'
+            ? { seatTop: 0.89, seatZ: -0.30, torsoX: 0.18, legX: -0.92, kneeX: 1.14, spread: 0.16, armX: -1.04, elbowX: -0.34 }
+            : v.kind === 'auto'
+              ? { seatTop: 0.96, seatZ: 0.34, torsoX: 0.04, legX: -1.06, kneeX: 1.05, spread: 0.12, armX: -0.9, elbowX: -0.42 }
+              : { seatTop: 1.72, seatZ: -0.76, torsoX: 0.08, legX: -1.12, kneeX: 1.02, spread: 0.15, armX: -1.05, elbowX: -0.36 };
+
+      const seatedY = seatPose.seatTop + 0.11 * sc;
+      this.rig.bodyGroup.position.set(0, seatedY / sc, seatPose.seatZ / sc);
+      this.rig.bodyGroup.rotation.set(seatPose.torsoX, 0, 0);
+      this.rig.legLPivot.position.x = seatPose.spread;
+      this.rig.legRPivot.position.x = -seatPose.spread;
+      this.rig.legLPivot.rotation.x = seatPose.legX;
+      this.rig.legRPivot.rotation.x = seatPose.legX;
+      this.rig.kneeLPivot.rotation.x = seatPose.kneeX;
+      this.rig.kneeRPivot.rotation.x = seatPose.kneeX;
+      this.rig.armLPivot.rotation.set(seatPose.armX, 0, 0);
+      this.rig.armRPivot.rotation.set(seatPose.armX, 0, 0);
+      this.rig.elbowLPivot.rotation.x = seatPose.elbowX;
+      this.rig.elbowRPivot.rotation.x = seatPose.elbowX;
       this.rig.dandaMesh.visible = false;
       this.rig.caneMesh.visible = false;
     } else {
+      this.boosting = false;
+      this.boostFuel = Math.min(100, this.boostFuel + dt * 16);
+      // Reset limb offsets from vehicle seating!
+      this.rig.bodyGroup.position.z = 0;
+      this.rig.legLPivot.position.x = 0.115;
+      this.rig.legRPivot.position.x = -0.115;
+      this.rig.elbowLPivot.rotation.x = 0;
+      this.rig.elbowRPivot.rotation.x = 0;
+
       // ON-FOOT MOVEMENT
       if (this.isMoving) {
         const fwdX = -Math.sin(this.camYaw);
@@ -257,7 +305,7 @@ export class PlayerController {
         const dirX = moveX / norm;
         const dirZ = moveZ / norm;
 
-        const baseSpeed = this.blocking ? 2.4 : sprinting || mag > 0.88 ? 8.1 : 5.0;
+        const baseSpeed = this.blocking ? 2.4 : sprinting || mag > 0.88 ? 8.3 : 5.1;
         const spd = baseSpeed * meta.speedMult * Math.min(1, mag);
 
         const resolved = this.resolveCollisions(this.x + dirX * spd * dt, this.z + dirZ * spd * dt, world, doorOpen, this.radius);
@@ -353,6 +401,7 @@ export class PlayerController {
       this.rig.bodyGroup.position.y = 0.88 + bob;
       this.rig.bodyGroup.rotation.x = this.isMoving ? (sprinting ? 0.14 : 0.06) + hunch : hunch;
       this.rig.bodyGroup.rotation.y = 0;
+      this.rig.bodyGroup.rotation.z = 0;
 
       this.rig.legLPivot.rotation.x = sw;
       this.rig.legRPivot.rotation.x = -sw;
@@ -363,29 +412,58 @@ export class PlayerController {
       this.rig.caneMesh.visible = stage === 'budhapa' && !this.dandaEquipped;
 
       if (this.blocking) {
-        // Crossed arms / guard block stance!
         this.rig.armLPivot.rotation.x = -1.65;
         this.rig.armRPivot.rotation.x = -1.65;
         this.rig.armLPivot.rotation.z = -0.35;
         this.rig.armRPivot.rotation.z = 0.35;
+        this.rig.elbowLPivot.rotation.x = -0.4;
+        this.rig.elbowRPivot.rotation.x = -0.4;
       } else if (this.attackTimer > 0) {
         this.attackTimer -= dt;
         const p = 1 - Math.max(0, this.attackTimer / this.attackDuration);
         const snap = Math.sin(p * Math.PI);
         if (this.attackKind === 'punch') {
-          const isLeft = this.comboStep === 1;
-          this.rig.bodyGroup.rotation.y = (isLeft ? -0.35 : 0.35) * snap;
-          if (isLeft) {
-            this.rig.armLPivot.rotation.x = -1.65 * snap;
+          // 3-hit Mukka combo: Left Jab -> Right Cross -> Heavy Uppercut!
+          if (this.comboStep === 1) {
+            this.rig.bodyGroup.rotation.y = -0.38 * snap;
+            this.rig.armLPivot.rotation.x = -1.72 * snap;
             this.rig.armRPivot.rotation.x = -0.35;
-          } else {
-            this.rig.armRPivot.rotation.x = -1.65 * snap;
+          } else if (this.comboStep === 2) {
+            this.rig.bodyGroup.rotation.y = 0.42 * snap;
+            this.rig.armRPivot.rotation.x = -1.76 * snap;
             this.rig.armLPivot.rotation.x = -0.35;
+          } else {
+            // Uppercut!
+            this.rig.bodyGroup.rotation.x = -0.18 * snap;
+            this.rig.armRPivot.rotation.x = -2.3 * snap;
+            this.rig.elbowRPivot.rotation.x = -0.95 * snap;
           }
+        } else if (this.attackKind === 'kick') {
+          // Snapping high Laat (Kick)!
+          this.rig.bodyGroup.rotation.x = -0.26 * snap;
+          this.rig.bodyGroup.rotation.y = 0.25 * snap;
+          this.rig.legRPivot.rotation.x = -1.72 * snap;
+          this.rig.kneeRPivot.rotation.x = 0.15 * snap;
+          this.rig.armLPivot.rotation.x = -0.7 * snap;
+          this.rig.armRPivot.rotation.x = 0.45 * snap;
+        } else if (this.attackKind === 'jump_slam') {
+          // Flying Jump-Kick / Overhead Lathi Slam!
+          this.rig.bodyGroup.rotation.x = -0.32 + p * 0.85;
+          this.rig.legLPivot.rotation.x = -1.2 * snap;
+          this.rig.legRPivot.rotation.x = -1.55 * snap;
+          this.rig.armRPivot.rotation.x = -2.4 + p * 2.2;
+          this.rig.armLPivot.rotation.x = -1.1 * snap;
         } else {
-          this.rig.bodyGroup.rotation.y = (p - 0.5) * 1.4;
-          this.rig.armRPivot.rotation.x = -1.35;
-          this.rig.armRPivot.rotation.z = -(p - 0.5) * 1.9;
+          // Danda / Lathi alternating wide horizontal slash & heavy overhead smash!
+          if (this.comboStep === 0) {
+            this.rig.bodyGroup.rotation.x = (p - 0.3) * 0.55;
+            this.rig.armRPivot.rotation.x = -2.75 + p * 2.5;
+            this.rig.armRPivot.rotation.z = -0.15;
+          } else {
+            this.rig.bodyGroup.rotation.y = (p - 0.5) * 1.55;
+            this.rig.armRPivot.rotation.x = -1.35;
+            this.rig.armRPivot.rotation.z = -(p - 0.5) * 2.1;
+          }
         }
       } else {
         this.attackKind = 'none';
@@ -402,8 +480,8 @@ export class PlayerController {
     this.group.position.set(this.x, this.y, this.z);
     this.group.rotation.y = this.yaw;
 
-    // Slight dynamic FOV kick when speeding
-    const targetFov = this.activeVehicle ? 60 + speedNorm * 10 : inInterior ? 56 : 60;
+    // Dynamic FOV kick when speeding or Nitro boosting!
+    const targetFov = this.activeVehicle ? 60 + speedNorm * 10 + (this.boosting ? 11 : 0) : inInterior ? 56 : 60;
     if (Math.abs(camera.fov - targetFov) > 0.1) {
       camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6));
       camera.updateProjectionMatrix();

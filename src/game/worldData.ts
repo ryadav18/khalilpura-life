@@ -87,16 +87,19 @@ export function generateKhalilpuraWorld(): WorldData {
   const rand = rng(804426); // Khalilpura PIN code seed
 
   const roads: RoadSegment[] = [
-    { x1: -215, z1: 0, x2: 215, z2: 0, width: 9.5, kind: 'pakki', name: 'Main Pakki Sadak' },
-    { x1: 0, z1: -185, x2: 0, z2: 185, width: 7.5, kind: 'pakki', name: 'Vidyalaya Marg' },
-    { x1: -125, z1: -44, x2: 32, z2: -44, width: 4.8, kind: 'gali', name: 'Mandir Gali' },
-    { x1: -125, z1: 42, x2: 120, z2: 42, width: 4.8, kind: 'gali', name: 'Purab Tola Gali' },
-    { x1: -125, z1: 86, x2: 120, z2: 86, width: 4.8, kind: 'gali', name: 'Paschim Tola Gali' },
-    { x1: -62, z1: -90, x2: 32, z2: -90, width: 4.6, kind: 'gali', name: 'Masjid Gali' },
-    { x1: -62, z1: -95, x2: -62, z2: 100, width: 4.6, kind: 'gali', name: 'Kisan Gali' },
-    { x1: 42, z1: 0, x2: 42, z2: 96, width: 4.6, kind: 'gali', name: 'Pokhar Gali' },
-    { x1: 92, z1: 0, x2: 92, z2: 92, width: 4.4, kind: 'gali', name: 'Dakshin Tola Gali' },
-    { x1: -118, z1: -50, x2: -118, z2: 94, width: 4.6, kind: 'gali', name: 'Pachhim Kinara Gali' },
+    { x1: -295, z1: 0, x2: 295, z2: 0, width: 10.0, kind: 'pakki', name: 'Main Pakki Sadak' },
+    { x1: 0, z1: -275, x2: 0, z2: 275, width: 8.2, kind: 'pakki', name: 'Vidyalaya Marg' },
+    { x1: -185, z1: -48, x2: 46, z2: -48, width: 5.0, kind: 'gali', name: 'Mandir Gali' },
+    { x1: -195, z1: 48, x2: 195, z2: 48, width: 5.0, kind: 'gali', name: 'Purab Tola Gali' },
+    { x1: -195, z1: 104, x2: 195, z2: 104, width: 5.0, kind: 'gali', name: 'Paschim Tola Gali' },
+    { x1: -120, z1: -102, x2: 58, z2: -102, width: 4.8, kind: 'gali', name: 'Masjid Gali' },
+    { x1: -76, z1: -165, x2: -76, z2: 165, width: 4.8, kind: 'gali', name: 'Kisan Gali' },
+    { x1: 54, z1: 0, x2: 54, z2: 165, width: 4.8, kind: 'gali', name: 'Pokhar Gali' },
+    { x1: 128, z1: 0, x2: 128, z2: 155, width: 4.6, kind: 'gali', name: 'Dakshin Tola Gali' },
+    { x1: -136, z1: -98, x2: -136, z2: 148, width: 4.8, kind: 'gali', name: 'Pachhim Kinara Gali' },
+    // Outer open bypass rings for smooth Bike / Auto / Tractor touring!
+    { x1: -210, z1: -158, x2: 210, z2: -158, width: 5.6, kind: 'pakki', name: 'Uttar Bypass Road' },
+    { x1: -210, z1: 158, x2: 210, z2: 158, width: 5.6, kind: 'pakki', name: 'Dakshin Bypass Road' },
   ];
 
   const landmarks: LandmarkDef[] = [
@@ -246,20 +249,22 @@ export function generateKhalilpuraWorld(): WorldData {
   );
 
   const candidateRows: Array<{ x1: number; x2: number; z: number; face: number; gali: string; tola: string; step: number }> = [
-    { x1: -110, x2: -40, z: 16, face: Math.PI, gali: 'Main Pakki Sadak', tola: 'Paschim Tola', step: 11.5 },
-    { x1: 54, x2: 116, z: 16, face: Math.PI, gali: 'Main Pakki Sadak', tola: 'Pokhar Kinara', step: 11.5 },
-    { x1: -110, x2: -72, z: -15, face: 0, gali: 'Main Pakki Sadak', tola: 'Paschim Tola', step: 11.5 },
-    { x1: -50, x2: -42, z: -15, face: 0, gali: 'Main Pakki Sadak', tola: 'Bazar Patti', step: 11 },
-    { x1: -110, x2: 26, z: -34, face: 0, gali: 'Mandir Gali', tola: 'Mandir Gali', step: 10.5 },
-    { x1: -110, x2: 26, z: -55, face: Math.PI, gali: 'Mandir Gali', tola: 'Mandir Gali', step: 10.5 },
-    { x1: -110, x2: 26, z: -80, face: 0, gali: 'Masjid Gali', tola: 'Vidyalaya Marg', step: 11 },
-    { x1: -110, x2: 36, z: -101, face: Math.PI, gali: 'Masjid Gali', tola: 'Vidyalaya Marg', step: 11 },
-    { x1: -110, x2: 112, z: 32, face: 0, gali: 'Purab Tola Gali', tola: 'Purab Tola', step: 10.5 },
-    { x1: -110, x2: 112, z: 53, face: Math.PI, gali: 'Purab Tola Gali', tola: 'Purab Tola', step: 10.5 },
-    { x1: -110, x2: 112, z: 75, face: 0, gali: 'Paschim Tola Gali', tola: 'Paschim Tola', step: 10.5 },
-    { x1: -110, x2: 112, z: 97, face: Math.PI, gali: 'Paschim Tola Gali', tola: 'Paschim Tola', step: 10.5 },
-    { x1: -98, x2: 102, z: 115, face: 0, gali: 'Dakshin Tola Gali', tola: 'Bajitpur Mod', step: 12 },
-    { x1: -98, x2: 102, z: -118, face: Math.PI, gali: 'Vidyalaya Marg', tola: 'Imamganj Link Road', step: 12 },
+    { x1: -118, x2: -46, z: 18, face: Math.PI, gali: 'Main Pakki Sadak', tola: 'Paschim Tola', step: 17.5 },
+    { x1: 68, x2: 182, z: 18, face: Math.PI, gali: 'Main Pakki Sadak', tola: 'Pokhar Kinara', step: 18.0 },
+    { x1: -120, x2: -78, z: -18, face: 0, gali: 'Main Pakki Sadak', tola: 'Paschim Tola', step: 17.5 },
+    { x1: -56, x2: -44, z: -18, face: 0, gali: 'Main Pakki Sadak', tola: 'Bazar Patti', step: 16.5 },
+    { x1: -175, x2: 34, z: -34, face: 0, gali: 'Mandir Gali', tola: 'Mandir Gali', step: 18.0 },
+    { x1: -175, x2: 36, z: -62, face: Math.PI, gali: 'Mandir Gali', tola: 'Mandir Gali', step: 18.0 },
+    { x1: -175, x2: 44, z: -88, face: 0, gali: 'Masjid Gali', tola: 'Vidyalaya Marg', step: 18.0 },
+    { x1: -175, x2: 52, z: -116, face: Math.PI, gali: 'Masjid Gali', tola: 'Vidyalaya Marg', step: 18.5 },
+    { x1: -180, x2: 185, z: 34, face: 0, gali: 'Purab Tola Gali', tola: 'Purab Tola', step: 18.0 },
+    { x1: -180, x2: 185, z: 62, face: Math.PI, gali: 'Purab Tola Gali', tola: 'Purab Tola', step: 18.0 },
+    { x1: -180, x2: 185, z: 88, face: 0, gali: 'Paschim Tola Gali', tola: 'Paschim Tola', step: 18.5 },
+    { x1: -180, x2: 185, z: 120, face: Math.PI, gali: 'Paschim Tola Gali', tola: 'Paschim Tola', step: 18.5 },
+    { x1: -180, x2: 180, z: 144, face: 0, gali: 'Dakshin Bypass Road', tola: 'Bajitpur Mod', step: 19.5 },
+    { x1: -180, x2: 180, z: -144, face: Math.PI, gali: 'Uttar Bypass Road', tola: 'Imamganj Link Road', step: 19.5 },
+    { x1: -185, x2: 185, z: 174, face: Math.PI, gali: 'Dakshin Bypass Road', tola: 'Bajitpur Mod', step: 20.0 },
+    { x1: -185, x2: 185, z: -174, face: 0, gali: 'Uttar Bypass Road', tola: 'Imamganj Link Road', step: 20.0 },
   ];
 
   const styles: HouseStyle[] = ['brick_khaprail', 'plaster_pakka', 'mud_kachcha', 'two_story', 'dukan_front'];
@@ -267,15 +272,15 @@ export function generateKhalilpuraWorld(): WorldData {
 
   for (const row of candidateRows) {
     for (let x = row.x1; x <= row.x2 && houses.length < TARGET_HOUSES; x += row.step) {
-      const jitterX = (rand() - 0.5) * 1.4;
-      const jitterZ = (rand() - 0.5) * 1.4;
+      const jitterX = (rand() - 0.5) * 1.8;
+      const jitterZ = (rand() - 0.5) * 1.6;
       const w = 6.8 + rand() * 3.2;
       const d = 6.2 + rand() * 2.4;
       const cx = x + jitterX;
       const cz = row.z + jitterZ;
 
-      if (cx > -36 && cx < -10 && cz > 28 && cz < 40) continue;
-      if (!isSpotClear(cx, cz, w, d, 1.3)) continue;
+      if (cx > -38 && cx < -10 && cz > 28 && cz < 42) continue;
+      if (!isSpotClear(cx, cz, w, d, 2.6)) continue;
 
       const sRoll = rand();
       const style: HouseStyle =
@@ -334,14 +339,14 @@ export function generateKhalilpuraWorld(): WorldData {
   }
 
   let tries = 0;
-  while (houses.length < TARGET_HOUSES && tries < 1800) {
+  while (houses.length < TARGET_HOUSES && tries < 2400) {
     tries++;
-    const cx = -132 + rand() * 264;
-    const cz = -132 + rand() * 264;
+    const cx = -215 + rand() * 430;
+    const cz = -215 + rand() * 430;
     const w = 6.6 + rand() * 2.8;
     const d = 6.0 + rand() * 2.2;
     if (cx > -38 && cx < -10 && cz > 20 && cz < 40) continue;
-    if (!isSpotClear(cx, cz, w, d, 1.5)) continue;
+    if (!isSpotClear(cx, cz, w, d, 2.8)) continue;
     const s = styles[Math.floor(rand() * styles.length)];
     addHouse({
       id: `house_${houses.length}`,
@@ -374,12 +379,14 @@ export function generateKhalilpuraWorld(): WorldData {
     { id: 'plot_p4', label: 'Apna Khet 4', x: -172, z: 26, w: 18, d: 14, owner: 'player', crop: 'makka', stage: 'sown', growth: 0.25, watered: true },
     { id: 'plot_p5', label: 'Apna Khet 5', x: -172, z: 46, w: 18, d: 14, owner: 'player', crop: 'sarson', stage: 'ready', growth: 1, watered: true },
     { id: 'plot_p6', label: 'Apna Khet 6', x: -172, z: 66, w: 18, d: 14, owner: 'player', crop: 'dhaan', stage: 'plowed', growth: 0, watered: false },
-    { id: 'plot_v1', label: 'Sarson Khet', x: 148, z: -36, w: 32, d: 24, owner: 'village', crop: 'sarson', stage: 'ready', growth: 1, watered: true },
-    { id: 'plot_v2', label: 'Dhaan Khet', x: 148, z: 28, w: 34, d: 26, owner: 'village', crop: 'dhaan', stage: 'ready', growth: 1, watered: true },
-    { id: 'plot_v3', label: 'Gehun Khet', x: 148, z: 68, w: 32, d: 24, owner: 'village', crop: 'gehun', stage: 'ready', growth: 1, watered: true },
-    { id: 'plot_v4', label: 'Makka Khet', x: -32, z: 146, w: 36, d: 24, owner: 'village', crop: 'makka', stage: 'growing', growth: 0.85, watered: true },
-    { id: 'plot_v5', label: 'Sarson Khet', x: 46, z: 146, w: 34, d: 24, owner: 'village', crop: 'sarson', stage: 'ready', growth: 1, watered: true },
-    { id: 'plot_v6', label: 'Dhaan Khet', x: 100, z: -90, w: 36, d: 26, owner: 'village', crop: 'dhaan', stage: 'ready', growth: 1, watered: true },
+    { id: 'plot_v1', label: 'Sarson Khet', x: 182, z: -42, w: 38, d: 28, owner: 'village', crop: 'sarson', stage: 'ready', growth: 1, watered: true },
+    { id: 'plot_v2', label: 'Dhaan Khet', x: 182, z: 32, w: 40, d: 30, owner: 'village', crop: 'dhaan', stage: 'ready', growth: 1, watered: true },
+    { id: 'plot_v3', label: 'Gehun Khet', x: 182, z: 78, w: 38, d: 28, owner: 'village', crop: 'gehun', stage: 'ready', growth: 1, watered: true },
+    { id: 'plot_v4', label: 'Makka Khet', x: -42, z: 215, w: 46, d: 28, owner: 'village', crop: 'makka', stage: 'growing', growth: 0.85, watered: true },
+    { id: 'plot_v5', label: 'Sarson Khet', x: 56, z: 215, w: 46, d: 28, owner: 'village', crop: 'sarson', stage: 'ready', growth: 1, watered: true },
+    { id: 'plot_v6', label: 'Dhaan Khet', x: 122, z: -128, w: 42, d: 30, owner: 'village', crop: 'dhaan', stage: 'ready', growth: 1, watered: true },
+    { id: 'plot_v7', label: 'Gehun Khet', x: -235, z: -85, w: 42, d: 34, owner: 'village', crop: 'gehun', stage: 'ready', growth: 1, watered: true },
+    { id: 'plot_v8', label: 'Sarson Khet', x: 245, z: 120, w: 42, d: 34, owner: 'village', crop: 'sarson', stage: 'ready', growth: 1, watered: true },
   ];
 
   // 4 Authentic Drivable BR-56 Vehicles!
@@ -393,8 +400,8 @@ export function generateKhalilpuraWorld(): WorldData {
       z: PLAYER_HOME_POS.z - 6.8,
       yaw: 0.65,
       speed: 0,
-      maxSpeed: 13,
-      accel: 12,
+      maxSpeed: 14,
+      accel: 13,
       turnRate: 2.8,
       color: 0x1e2421,
     },
@@ -407,8 +414,8 @@ export function generateKhalilpuraWorld(): WorldData {
       z: 6.2,
       yaw: Math.PI / 2,
       speed: 0,
-      maxSpeed: 24,
-      accel: 18,
+      maxSpeed: 26,
+      accel: 19,
       turnRate: 2.5,
       color: 0xb91c1c,
     },
@@ -421,8 +428,8 @@ export function generateKhalilpuraWorld(): WorldData {
       z: 3.5,
       yaw: Math.PI / 2,
       speed: 0,
-      maxSpeed: 19,
-      accel: 12,
+      maxSpeed: 21,
+      accel: 13,
       turnRate: 2.1,
       color: 0x1b6b3a,
     },
@@ -435,8 +442,8 @@ export function generateKhalilpuraWorld(): WorldData {
       z: 16,
       yaw: Math.PI,
       speed: 0,
-      maxSpeed: 14,
-      accel: 9,
+      maxSpeed: 15,
+      accel: 10,
       turnRate: 1.5,
       color: 0xc92a2a,
     },
@@ -448,53 +455,54 @@ export function generateKhalilpuraWorld(): WorldData {
     { x: -24, z: -11 },
     { x: -14, z: -58 },
     { x: 35, z: -26 },
-    { x: -56, z: 42 },
-    { x: 52, z: 44 },
-    { x: 16, z: 82 },
+    { x: -64, z: 48 },
+    { x: 64, z: 48 },
+    { x: 18, z: 104 },
+    { x: 150, z: 14 },
   ];
   handpumps.forEach((hp, i) => {
     collidersCircle.push({ id: `hp_${i}`, x: hp.x, z: hp.z, r: 0.65, kind: 'handpump' });
   });
 
   const poles: PoleDef[] = [];
-  for (let x = -165; x <= 145; x += 28) {
-    if (Math.abs(x) < 10) continue;
-    poles.push({ x, z: 6.2, hasBulb: true });
-    collidersCircle.push({ id: `pole_x_${x}`, x, z: 6.2, r: 0.28, kind: 'pole' });
+  for (let x = -230; x <= 230; x += 32) {
+    if (Math.abs(x) < 12) continue;
+    poles.push({ x, z: 6.4, hasBulb: true });
+    collidersCircle.push({ id: `pole_x_${x}`, x, z: 6.4, r: 0.28, kind: 'pole' });
   }
-  for (let z = -105; z <= 105; z += 30) {
-    if (Math.abs(z) < 12) continue;
-    poles.push({ x: -5.2, z, hasBulb: true });
-    collidersCircle.push({ id: `pole_z_${z}`, x: -5.2, z, r: 0.28, kind: 'pole' });
+  for (let z = -165; z <= 165; z += 34) {
+    if (Math.abs(z) < 14) continue;
+    poles.push({ x: -5.6, z, hasBulb: true });
+    collidersCircle.push({ id: `pole_z_${z}`, x: -5.6, z, r: 0.28, kind: 'pole' });
   }
   poles.push({ x: 8, z: -6, hasBulb: true });
   poles.push({ x: 54, z: -24, hasBulb: true });
 
   const trees: TreeDef[] = [
     { x: -10, z: 8, kind: 'peepal', scale: 1.25 },
-    { x: 52, z: -18, kind: 'banyan', scale: 1.35 },
-    { x: 108, z: -56, kind: 'mango', scale: 1.15 },
-    { x: 112, z: -12, kind: 'palm', scale: 1.25 },
-    { x: 118, z: -24, kind: 'palm', scale: 1.1 },
-    { x: 76, z: -60, kind: 'neem', scale: 1.1 },
-    { x: 42, z: -52, kind: 'mango', scale: 1.0 },
+    { x: 56, z: -18, kind: 'banyan', scale: 1.35 },
+    { x: 140, z: -56, kind: 'mango', scale: 1.15 },
+    { x: 142, z: -14, kind: 'palm', scale: 1.25 },
+    { x: 148, z: -26, kind: 'palm', scale: 1.1 },
+    { x: 88, z: -74, kind: 'neem', scale: 1.1 },
+    { x: 42, z: -58, kind: 'mango', scale: 1.0 },
     { x: -42, z: -68, kind: 'neem', scale: 1.15 },
     { x: -136, z: 10, kind: 'banyan', scale: 1.2 },
-    { x: -182, z: 42, kind: 'palm', scale: 1.3 },
-    { x: -186, z: 68, kind: 'mango', scale: 1.1 },
-    { x: 124, z: 16, kind: 'bamboo', scale: 1.0 },
-    { x: 132, z: -6, kind: 'palm', scale: 1.2 },
-    { x: -74, z: 128, kind: 'bamboo', scale: 1.1 },
+    { x: -192, z: 42, kind: 'palm', scale: 1.3 },
+    { x: -196, z: 72, kind: 'mango', scale: 1.1 },
+    { x: 146, z: 16, kind: 'bamboo', scale: 1.0 },
+    { x: 158, z: -6, kind: 'palm', scale: 1.2 },
+    { x: -84, z: 175, kind: 'bamboo', scale: 1.1 },
     { x: -34, z: 22, kind: 'neem', scale: 0.9 },
   ];
 
-  for (let i = 0; i < 95; i++) {
-    const tx = -205 + rand() * 410;
-    const tz = -195 + rand() * 390;
-    if (!isSpotClear(tx, tz, 3.2, 3.2, 2.2)) continue;
+  for (let i = 0; i < 145; i++) {
+    const tx = -285 + rand() * 570;
+    const tz = -275 + rand() * 550;
+    if (!isSpotClear(tx, tz, 3.2, 3.2, 2.4)) continue;
     let inPlot = false;
     for (const p of plots) {
-      if (Math.abs(tx - p.x) < p.w / 2 + 2.5 && Math.abs(tz - p.z) < p.d / 2 + 2.5) {
+      if (Math.abs(tx - p.x) < p.w / 2 + 2.8 && Math.abs(tz - p.z) < p.d / 2 + 2.8) {
         inPlot = true;
         break;
       }
@@ -503,7 +511,7 @@ export function generateKhalilpuraWorld(): WorldData {
     const kRoll = rand();
     const kind: TreeDef['kind'] =
       kRoll < 0.28 ? 'mango' : kRoll < 0.5 ? 'neem' : kRoll < 0.68 ? 'palm' : kRoll < 0.8 ? 'bamboo' : kRoll < 0.92 ? 'peepal' : 'banyan';
-    trees.push({ x: tx, z: tz, kind, scale: 0.85 + rand() * 0.55 });
+    trees.push({ x: tx, z: tz, kind, scale: 0.85 + rand() * 0.6 });
   }
 
   trees.forEach((t, idx) => {
@@ -514,15 +522,15 @@ export function generateKhalilpuraWorld(): WorldData {
     { x: -34, z: 24, yaw: 0.8, color: 0xf2ece1 },
     { x: 54, z: -12, yaw: -1.2, color: 0xc27b48 },
     { x: -130, z: 36, yaw: 1.5, color: 0x3a3430 },
-    { x: 108, z: 26, yaw: 2.3, color: 0xe6dac3 },
-    { x: -78, z: 62, yaw: 0.4, color: 0x9c6239 },
-    { x: 26, z: 112, yaw: -0.7, color: 0x3b3836 },
+    { x: 138, z: 26, yaw: 2.3, color: 0xe6dac3 },
+    { x: -94, z: 76, yaw: 0.4, color: 0x9c6239 },
+    { x: 32, z: 168, yaw: -0.7, color: 0x3b3836 },
   ];
 
   const dogs: DogNPC[] = [
     { id: 'dog_1', name: 'Moti', x: -14, z: 20, homeX: -14, homeZ: 20, targetX: -10, targetZ: 18, yaw: 0, phase: 0.2, color: 0xc9965c, waitTimer: 1 },
     { id: 'dog_2', name: 'Shiro', x: 14, z: -4, homeX: 14, homeZ: -4, targetX: 6, targetZ: 4, yaw: 1.2, phase: 1.1, color: 0xe6dfd3, waitTimer: 2 },
-    { id: 'dog_3', name: 'Kali', x: -58, z: 20, homeX: -58, homeZ: 20, targetX: -52, targetZ: 14, yaw: 2.1, phase: 2.3, color: 0x36312d, waitTimer: 1.5 },
+    { id: 'dog_3', name: 'Kali', x: -68, z: 22, homeX: -68, homeZ: 22, targetX: -58, targetZ: 14, yaw: 2.1, phase: 2.3, color: 0x36312d, waitTimer: 1.5 },
     { id: 'dog_4', name: 'Sheru', x: 48, z: -10, homeX: 48, homeZ: -10, targetX: 44, targetZ: -20, yaw: -0.6, phase: 0.7, color: 0x9e6334, waitTimer: 0.8 },
   ];
 
@@ -532,13 +540,13 @@ export function generateKhalilpuraWorld(): WorldData {
   collidersBox.push({ id: 'furn_table', minX: hx - 0.75, maxX: hx + 0.75, minZ: hz + 1.65, maxZ: hz + 2.75, height: 0.85, kind: 'wall' });
   collidersBox.push({ id: 'furn_trunk', minX: hx + 3.2, maxX: hx + 4.4, minZ: hz - 0.9, maxZ: hz - 0.1, height: 0.6, kind: 'wall' });
 
-  // 5 Active Badmash Fighters (they chase, lunge, taunt, and HIT BACK!) + Boss Sheru Pehalwan!
+  // 5 Active Badmash Fighters (they chase, lunge, taunt, harass villagers & HIT BACK!) + Boss Sheru Pehalwan!
   const badmashSeeds: BadmashNPC[] = [
-    { id: 'bm_1', name: 'Kallu Badmash', x: -46, z: 2.0, homeX: -46, homeZ: 2.0, yaw: 0.4, hp: 65, maxHp: 65, damage: 10, staggerTimer: 0, attackCooldown: 1.0, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 0, hitFlash: 0, tauntCooldown: 4 },
-    { id: 'bm_2', name: 'Bittu Dada', x: -72, z: -2.0, homeX: -72, homeZ: -2.0, yaw: -0.5, hp: 80, maxHp: 80, damage: 12, staggerTimer: 0, attackCooldown: 1.1, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 1.8, hitFlash: 0, tauntCooldown: 6 },
-    { id: 'bm_3', name: 'Munna Rangbaaz', x: 64, z: 2.0, homeX: 64, homeZ: 2.0, yaw: 2.4, hp: 75, maxHp: 75, damage: 11, staggerTimer: 0, attackCooldown: 1.15, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 3.1, hitFlash: 0, tauntCooldown: 5 },
-    { id: 'bm_4', name: 'Tinku Chhapra', x: -16, z: -42, homeX: -16, homeZ: -42, yaw: 0.9, hp: 70, maxHp: 70, damage: 10, staggerTimer: 0, attackCooldown: 1.2, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 4.1, hitFlash: 0, tauntCooldown: 7 },
-    { id: 'bm_boss', name: 'Sheru Pehalwan (BOSS)', x: 28, z: 2.0, homeX: 28, homeZ: 2.0, yaw: -1.5, hp: 160, maxHp: 160, damage: 16, isBoss: true, staggerTimer: 0, attackCooldown: 0.95, windupTimer: 0, defeated: false, respawnTimer: 0, phase: 2.2, hitFlash: 0, tauntCooldown: 3.5 },
+    { id: 'bm_1', name: 'Kallu Badmash', x: -46, z: 2.0, homeX: -46, homeZ: 2.0, yaw: 0.4, hp: 70, maxHp: 70, damage: 10, staggerTimer: 0, attackCooldown: 1.0, windupTimer: 0, defeated: false, koTimer: 0, respawnTimer: 0, phase: 0, hitFlash: 0, tauntCooldown: 4 },
+    { id: 'bm_2', name: 'Bittu Dada', x: -84, z: -2.0, homeX: -84, homeZ: -2.0, yaw: -0.5, hp: 85, maxHp: 85, damage: 12, staggerTimer: 0, attackCooldown: 1.1, windupTimer: 0, defeated: false, koTimer: 0, respawnTimer: 0, phase: 1.8, hitFlash: 0, tauntCooldown: 6 },
+    { id: 'bm_3', name: 'Munna Rangbaaz', x: 74, z: 2.0, homeX: 74, homeZ: 2.0, yaw: 2.4, hp: 80, maxHp: 80, damage: 11, staggerTimer: 0, attackCooldown: 1.15, windupTimer: 0, defeated: false, koTimer: 0, respawnTimer: 0, phase: 3.1, hitFlash: 0, tauntCooldown: 5 },
+    { id: 'bm_4', name: 'Tinku Chhapra', x: -16, z: -46, homeX: -16, homeZ: -46, yaw: 0.9, hp: 75, maxHp: 75, damage: 10, staggerTimer: 0, attackCooldown: 1.2, windupTimer: 0, defeated: false, koTimer: 0, respawnTimer: 0, phase: 4.1, hitFlash: 0, tauntCooldown: 7 },
+    { id: 'bm_boss', name: 'Sheru Pehalwan (BOSS)', x: 28, z: 2.0, homeX: 28, homeZ: 2.0, yaw: -1.5, hp: 165, maxHp: 165, damage: 16, isBoss: true, staggerTimer: 0, attackCooldown: 0.95, windupTimer: 0, defeated: false, koTimer: 0, respawnTimer: 0, phase: 2.2, hitFlash: 0, tauntCooldown: 3.5 },
   ];
 
   const interactables: InteractableDef[] = [
@@ -561,12 +569,12 @@ export function generateKhalilpuraWorld(): WorldData {
     // Landmarks & Akhara Training
     { id: 'act_school', label: 'Prathamik Vidyalaya', sublabel: 'Padhai karo (+Education)', icon: 'school', kind: 'school', x: -24, z: -63, radius: 5.4 },
     { id: 'act_cricket', label: 'Gully Cricket Maidan', sublabel: 'Play with village friends!', icon: 'cricket', kind: 'play_cricket', x: -6, z: -62, radius: 5.4 },
-    { id: 'act_sparring', label: 'Akhara Training', sublabel: 'Mukka/Danda practice (+Stamina)', icon: 'fist', kind: 'sparring', x: -36, z: -60, radius: 3.8 },
+    { id: 'act_sparring', label: 'Akhara Training', sublabel: 'Mukka/Danda/Laat practice (+XP)', icon: 'fist', kind: 'sparring', x: -36, z: -60, radius: 3.8 },
     { id: 'act_mandir', label: 'Devi Asthan Mandir', sublabel: 'Pranam & Aarti (+Karma & Peace)', icon: 'temple', kind: 'mandir', x: 46, z: -24.5, radius: 5.0 },
     { id: 'act_masjid', label: 'Khalilpura Masjid', sublabel: 'Dua & Shanti (+Karma & Peace)', icon: 'mosque', kind: 'masjid', x: 24, z: -63, radius: 5.2 },
     { id: 'act_samudayik', label: 'Samudayik Bhawan', sublabel: 'Village Panchayat & Meetings', icon: 'community', kind: 'samudayik', x: -18, z: -13.5, radius: 4.6 },
     { id: 'act_chabutra', label: 'Peepal Chabutra', sublabel: 'Rest & share wisdom (Budhapa)', icon: 'tree', kind: 'chabutra', x: -10, z: 8, radius: 4.4 },
-    { id: 'act_pokhar', label: 'Pokhar Ghat (Snan)', sublabel: 'Cool bath & watch reflections', icon: 'water', kind: 'pokhar_bath', x: 52, z: -32, radius: 5.4 },
+    { id: 'act_pokhar', label: 'Pokhar Ghat (Snan)', sublabel: 'Cool bath & watch reflections', icon: 'water', kind: 'pokhar_bath', x: 60, z: -38, radius: 5.8 },
     { id: 'act_petrol', label: 'Bhagwati Petroleum', sublabel: 'NH Link • Delivery Job (+₹95)', icon: 'fuel', kind: 'petrol', x: -148, z: -12, radius: 5.8 },
   ];
 

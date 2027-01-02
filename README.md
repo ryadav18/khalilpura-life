@@ -1,4 +1,4 @@
-# Khalilpura: Zindagi v3.0.0 (खलीलपुरा: ज़िंदगी)
+# Khalilpura: Zindagi v4.0.0 (खलीलपुरा: ज़िंदगी)
 
 **Open-World 3D Human Life Journey & Action Game** set in **Khalilpura village, Arwal district, Bihar, India (PIN 804426)** — built for **Android APK (Capacitor 7 + GitHub Actions)** and WebGL2!
 
@@ -9,7 +9,31 @@
 - **Latest Direct APK:** https://github.com/ryadav18/khalilpura-life/releases/download/latest/Khalilpura-Life-debug.apk
 - **Releases Page:** https://github.com/ryadav18/khalilpura-life/releases/tag/latest
 
-## What's New in v3.0.0
+## What's New in v4.0.0
+
+### User-Requested Upgrades
+1. **Graphics, FPS & 5 Colour Modes (Live Settings)**:
+   - **Graphics**: `Smooth` | `Balanced` | `Ultra` | `Ultra Extreme` (scales pixel ratio, shadow maps, frustum, rain density, hero rigs & exposure live).
+   - **FPS Cap**: `Battery Saving (24)` | `Medium (30)` | `High (45)` | `Ultra (60)` | `Extreme (90)` | `Extreme Plus (105)` | `Ultra Extreme (120)`.
+   - **5 Colour Modes**: `Classic`, `Colorful`, `Realistic`, `Soft`, `Movie`.
+2. **Realistic Fight Scene + Distress Rescue Events + Laat & Jump-Slam**:
+   - Villagers dynamically sprint to you waving with voice alert when a Badmash harasses gaon walon, placing a red alert beacon & waypoint for big rescue rewards (`+₹220–400`, `+120 XP`, `+25 Karma`)!
+   - Full multi-move combat: **3-hit Mukka combo**, **Laat (Kick)**, **Lathi slash/smash**, **mid-air Jump-Kick / Jump-Slam** (`Space + Attack`), **Block (`Bachao`)**, and smooth **KO backward fall animation**.
+3. **Customizable Button Layout Editor + 640m Expanded Village**:
+   - Live drag-and-drop HUD layout customizer (`Settings → Controls → Customize Buttons`) with per-control **Size (`70%–140%`)**, **Opacity (`40%–100%`)**, **Save** & **Reset**.
+   - Expanded village to **640m × 640m** (`WORLD_HALF = 320`) with outer bypass roads, wider house spacing, 145 orchard trees, 14 farm plots & wider NPC dispersion!
+4. **Fixed Vehicle Seating, Headlight Aim & Dedicated Driving Panel**:
+   - Exact per-vehicle seating alignment for Cycle, Splendor Bike, Auto-Rickshaw (with new front driver seat, handlebar & taller roof canopy!) and Kisan Tractor — scales cleanly for both `Bachpan` & `Jawani`!
+   - Dedicated Driving Panel with **Left/Right steer**, **Race (Gas)**, **Brake/Reverse**, **Nitro Boost**, **Horn**, **Headlight (`AUTO`/`LOW`/`HIGH`/`OFF`)**, **Exit**, steering style toggle & sensitivity slider!
+
+### 5 Bonus Graphics & Open-UI Polish Features
+1. **Real Dynamic Vehicle Headlight SpotLight + Road Light Splash Decal** (`AUTO`/`LOW`/`HIGH`/`OFF`).
+2. **Boost Speed-Lines Vignette + Rear Tire Dust & Turbo Exhaust Flame Trails**.
+3. **Sleek Open-UI Tabbed Settings Drawer + Live Preset/FPS Badge** (`Ultra • 60 FPS`).
+4. **3D Pulsing Overhead Distress & Messenger Beacon Rings** visible across the 640m village.
+5. **Smooth Enemy KO Fall Tumble + Android `versionCode 4 / versionName "4.0.0"`**.
+
+## Earlier Updates (v3.0.0)
 
 ### User-Requested Upgrades
 1. **Close Shoulder-Level Camera + Zoom Removed**: Camera now stays locked close behind player height (`camDist = 4.65m`, `camPitch` clamped `[-0.05, 0.34]`, max height `3.0m`) — zero high overhead view, pinch-zoom & wheel-zoom completely removed!
