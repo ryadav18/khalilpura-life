@@ -171,7 +171,11 @@ export class GameEngine {
   private timeSpeed = 1;
   private busyAction: { label: string; duration: number; timer: number; onDone: () => void } | null = null;
   private toast: { id: number; text: string; tone: 'info' | 'good' | 'warn' | 'funny'; timer: number } | null = null;
+  private toastQueue: Array<{ id: number; text: string; tone: 'info' | 'good' | 'warn' | 'funny' }> = [];
   private toastSeq = 0;
+  private greetCheckAccum = 0;
+  private greetGlobalCd = 6;
+  private greetNpcCd = new Map<number, number>();
   private waypoint: { x: number; z: number; label: string } | null = null;
   private activeDialogue: { npcName: string; role: string; text: string; friendship: number; seq: number } | null = null;
   private shopMode: HudSnapshot['shopMode'] = null;
@@ -447,7 +451,14 @@ export class GameEngine {
     this.sunLight.shadow.camera.bottom = -g.shadowRange;
     this.sunLight.shadow.camera.updateProjectionMatrix();
     if (this.village?.pokharReflector) {
-      this.village.pokharReflector.visible = this.settings.graphicsMode !== 'smooth' && !this.interiors.isInside();
+      const dp = Math.hypot((this.player?.x ?? 0) - 96, (this.player?.z ?? 0) + 38);
+      this.village.pokharReflector.visible =
+        this.settings.graphicsMode === 'ultra_extreme' && !this.interiors.isInside() && dp < 105;
+    }
+    if (this.village && this.player) {
+      const gm = this.settings.graphicsMode;
+      const lodDist = gm === 'smooth' ? 68 : gm === 'balanced' ? 92 : gm === 'ultra' ? 118 : 148;
+      this.village.updateLOD(this.player.x, this.player.z, lodDist, !this.interiors.isInside());
     }
     this.camera.far = g.farClip;
     this.camera.updateProjectionMatrix();
@@ -745,7 +756,10 @@ export class GameEngine {
   }
 
   private addPopup(text: string, color: string, wx: number, wy: number, wz: number): void {
-    this.floatingList.push({ id: ++this.popupSeq, text, color, wx, wy, wz, life: 1.25 });
+    this.floatingList.push({ id: ++this.popupSeq, text, color, wx, wy, wz, life: 1.05 });
+    if (this.floatingList.length > 3) {
+      this.floatingList.splice(0, this.floatingList.length - 3);
+    }
   }
 
   private checkMissionEvent(eventKey: string): void {
@@ -1500,7 +1514,17 @@ export class GameEngine {
   }
 
   public showToast(text: string, tone: 'info' | 'good' | 'warn' | 'funny' = 'info'): void {
-    this.toast = { id: ++this.toastSeq, text, tone, timer: 3.4 };
+    const clean = text.trim();
+    if (!clean) return;
+    // Deduplicate against currently displayed or already queued capsule message
+    if (this.toast && this.toast.text === clean) return;
+    if (this.toastQueue.some((q) => q.text === clean)) return;
+    if (!this.toast) {
+      this.toast = { id: ++this.toastSeq, text: clean, tone, timer: 2.8 };
+      return;
+    }
+    if (this.toastQueue.length >= 4) this.toastQueue.shift();
+    this.toastQueue.push({ id: ++this.toastSeq, text: clean, tone });
   }
 
   private addMemory(text: string): void {
@@ -2452,9 +2476,9 @@ export class GameEngine {
       this.refreshHDRI(false);
     }
 
-    // Smooth shadow-map refresh cadence (~13 Hz) avoids Android GPU stalls in Ultra Extreme while keeping crisp shadows!
+    // Smooth shadow-map refresh cadence (~9 Hz) gives locked 60 FPS headroom while keeping shadows crisp!
     this.shadowAccum += dt;
-    if (this.shadowAccum >= 0.075) {
+    if (this.shadowAccum >= 0.11) {
       this.shadowAccum = 0;
       this.renderer.shadowMap.needsUpdate = true;
     }
@@ -2867,9 +2891,18 @@ export class GameEngine {
         this.audio.updateEngine(null, 0);
       }
 
-      if (this.toast) {
-        this.toast.timer -= dt;
-        if (this.toast.timer <= 0) this.toast = null;
+      // Single Capsule FIFO Queue: show next message cleanly one after another (paused while storyCutIn/dialogue open!)
+      if (!this.storyCutIn && !this.activeDialogue) {
+        if (this.toast) {
+          this.toast.timer -= dt;
+          if (this.toast.timer <= 0) {
+            this.toast = null;
+          }
+        }
+        if (!this.toast && this.toastQueue.length > 0) {
+          const next = this.toastQueue.shift()!;
+          this.toast = { ...next, timer: this.toastQueue.length > 0 ? 2.2 : 2.8 };
+        }
       }
 
       // Floating 3D popups lifetime
@@ -2943,6 +2976,55 @@ export class GameEngine {
         this.activeDistress?.phase === 'running' ? this.activeDistress.messengerId : null,
         this.world.vehicles,
       );
+
+      // Proximity Villager Voice Greetings (gaon suna-suna na lage!)
+      this.greetGlobalCd = Math.max(0, this.greetGlobalCd - dt);
+      this.greetCheckAccum += dt;
+      if (
+        this.greetCheckAccum >= 0.7 &&
+        this.greetGlobalCd <= 0 &&
+        !inAnyInterior &&
+        !this.player.activeVehicle &&
+        !this.player.isSwimming &&
+        !this.activeDialogue &&
+        !this.storyCutIn &&
+        this.state.timeOfDay >= 6 &&
+        this.state.timeOfDay < 21
+      ) {
+        this.greetCheckAccum = 0;
+        let closestNpc: typeof this.npcs.npcs[number] | null = null;
+        let bestD = 5.6;
+        for (const n of this.npcs.npcs) {
+          const prev = this.greetNpcCd.get(n.id) ?? -999;
+          if (this.elapsed - prev < 36) continue;
+          const d = Math.hypot(n.x - this.player.x, n.z - this.player.z);
+          if (d < bestD) {
+            bestD = d;
+            closestNpc = n;
+          }
+        }
+        if (closestNpc) {
+          this.greetGlobalCd = 11 + Math.random() * 5;
+          this.greetNpcCd.set(closestNpc.id, this.elapsed);
+          const greetings =
+            closestNpc.age < 15
+              ? ['Arre bhaiya namaste!', 'Kheloge kya?', 'Pranam bhaiya!']
+              : closestNpc.age >= 55
+                ? ['Khush raho beta!', 'Ram Ram babua!', 'Aao baithe, kaise ho?']
+                : closestNpc.role === 'shopkeeper'
+                  ? ['Aaiye chai pee lo!', 'Taaza samosa bana hai!']
+                  : ['Ram Ram bhai!', 'Namaste ji!', 'Kaise ho, sab theek?'];
+          const line = greetings[Math.floor(Math.random() * greetings.length)];
+          const shortName = closestNpc.name.split(' ')[0];
+          if (this.state.speechEnabled && !this.state.muted) {
+            this.audio.speak(line, closestNpc.gender);
+          } else if (!this.state.muted) {
+            this.audio.playVoicePhrase(closestNpc.gender, closestNpc.age, 3, 0.72);
+          }
+          this.showToast(`${shortName}: "${line}"`, 'info');
+        }
+      }
+
       this.weatherSys.update(
         dt, this.elapsed, this.state.timeOfDay, this.state.weather,
         this.player.x, this.player.z, this.scene,
@@ -2960,10 +3042,11 @@ export class GameEngine {
       if (this.lodTimer <= 0) {
         this.lodTimer = 0.25;
         const gm = this.settings.graphicsMode;
-        const lodDist = gm === 'smooth' ? 75 : gm === 'balanced' ? 120 : gm === 'ultra' ? 175 : 240;
+        const lodDist = gm === 'smooth' ? 68 : gm === 'balanced' ? 92 : gm === 'ultra' ? 118 : 148;
         this.village.updateLOD(this.player.x, this.player.z, lodDist, !inAnyInterior);
         if (this.village.pokharReflector) {
-          this.village.pokharReflector.visible = gm !== 'smooth' && !inAnyInterior;
+          const dp = Math.hypot(this.player.x - 96, this.player.z + 38);
+          this.village.pokharReflector.visible = gm === 'ultra_extreme' && !inAnyInterior && dp < 105;
         }
       }
       this.audio.updateAmbience(this.state.timeOfDay, this.state.weather, this.elapsed, inAnyInterior, this.player.x, this.player.z);

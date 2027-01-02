@@ -192,20 +192,18 @@ export class PostFxPipeline {
   }
 
   public render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, p: PostFxParams): void {
-    // Low/Smooth preset skips composer for absolute maximum battery/legacy FPS!
-    if (!this.enabled || !this.composer || !this.bloomPass || !this.gradePass || p.graphicsMode === 'smooth') {
+    // Direct single-pass WebGL for Smooth / Balanced / Ultra hits locked 60 FPS on mid-range Android!
+    // Full multi-pass Bloom + Motion Blur + Rain Grading composer runs on Ultra Extreme.
+    if (!this.enabled || !this.composer || !this.bloomPass || !this.gradePass || p.graphicsMode !== 'ultra_extreme') {
       this.renderer.render(scene, camera);
       return;
     }
 
     const cg = COLOR_GRADE_TABLE[p.colorMode] || COLOR_GRADE_TABLE.realistic;
-    const isExtreme = p.graphicsMode === 'ultra_extreme';
-    const isUltra = p.graphicsMode === 'ultra' || isExtreme;
 
     // Selective Emissive Bloom — brighter at dusk/night & rain reflections, gentle in bright sun!
     this.bloomPass.enabled = true;
-    const baseBloom = isExtreme ? 0.34 : isUltra ? 0.26 : 0.16;
-    this.bloomPass.strength = baseBloom + p.nightAmount * 0.24 + p.rainAmount * 0.08 + p.lightningFlash * 0.22;
+    this.bloomPass.strength = 0.32 + p.nightAmount * 0.24 + p.rainAmount * 0.08 + p.lightningFlash * 0.22;
     this.bloomPass.threshold = THREE.MathUtils.lerp(0.92, 0.72, p.nightAmount);
 
     // Unified Color Grading + Rain Grading + Velocity Motion Blur

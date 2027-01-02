@@ -91,6 +91,7 @@ export class VillageHUD {
   private mapPinchDist: number | null = null;
   private hubTab: 'cricket' | 'fishing' | 'races' | 'empire' | 'skills' | 'yaadein' = 'cricket';
   private radialOpen = false;
+  private lastToastId = -1;
   private lastTouchTs = performance.now();
   private lastCanvasFilter = 'none';
   // DOM selector cache (eliminates repeated querySelector overhead at high FPS!)
@@ -119,10 +120,10 @@ export class VillageHUD {
           <div class="title-logo-wrap">
             <img src="./icon.png" alt="Khalilpura Zindagi Emblem" class="title-logo-img" />
           </div>
-          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v9.0.0</div>
+          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v9.1.0</div>
           <h1>Khalilpura: <span>Zindagi</span></h1>
           <p class="title-sub">
-            Realistic Bihar Open-World — <b>Cricket &amp; Fishing</b>, <b>Races &amp; Empire</b>, <b>Wet Rain &amp; God-Rays</b>, <b>Auto-Rotate</b> &amp; <b>Smooth 144Hz!</b>
+            Realistic Bihar Open-World — <b>60 FPS Distance Culling</b>, <b>Real Crouch &amp; Crawl</b>, <b>Villager Voices</b>, <b>Landscape Lock</b> &amp; <b>Capsule Alerts!</b>
           </p>
           <div class="title-name-row">
             <label for="player-name-input">Aapka Naam</label>
@@ -135,11 +136,11 @@ export class VillageHUD {
           <div class="title-load-bar"><i class="title-load-fill"></i></div>
           <div class="title-chips">
             <span>640m Village</span>
-            <span>Cricket &amp; Fishing</span>
-            <span>Races &amp; Skills</span>
-            <span>Photo Mode</span>
-            <span>Auto-Rotate</span>
-            <span>DRS 144Hz Smooth</span>
+            <span>60 FPS Culling</span>
+            <span>Crouch &amp; Crawl</span>
+            <span>Villager Voices</span>
+            <span>Landscape Lock</span>
+            <span>Capsule Queue</span>
           </div>
         </div>
       </div>
@@ -1167,14 +1168,22 @@ export class VillageHUD {
       wpPill.style.display = 'none';
     }
 
-    // Toast (suppressed during Story Cut-In and active Dialogue)
-    const toastEl = this.root.querySelector('#hud-toast') as HTMLElement;
-    if (snap.toast && !snap.storyCutIn && !snap.activeDialogue) {
-      toastEl.style.display = 'block';
-      toastEl.textContent = snap.toast.text;
-      toastEl.className = `hud-toast tone-${snap.toast.tone}`;
-    } else {
-      toastEl.style.display = 'none';
+    // Single Capsule Message Queue (suppressed cleanly during Story Cut-In & active Dialogue)
+    const toastEl = this.$el('#hud-toast');
+    if (toastEl) {
+      if (snap.toast && !snap.storyCutIn && !snap.activeDialogue) {
+        if (snap.toast.id !== this.lastToastId) {
+          this.lastToastId = snap.toast.id;
+          toastEl.textContent = snap.toast.text;
+          toastEl.className = `hud-toast tone-${snap.toast.tone}`;
+          // Force CSS keyframe restart cleanly for the next capsule in queue
+          void toastEl.offsetWidth;
+          toastEl.className = `hud-toast tone-${snap.toast.tone} capsule-enter`;
+        }
+        toastEl.style.display = 'inline-flex';
+      } else {
+        toastEl.style.display = 'none';
+      }
     }
 
     // Floating Damage / XP Popups

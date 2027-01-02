@@ -397,6 +397,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     }
   }
   root.add(pondGroup);
+  lodItems.push({ obj: pondGroup, x: POKHAR_CENTER.x, z: POKHAR_CENTER.z, rangeMult: 1.3 });
 
   // Landmarks
   let dukanOpenSign: THREE.Mesh = new THREE.Mesh();
@@ -442,6 +443,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
       nightLights.push(l);
     }
     root.add(built.group);
+    lodItems.push({ obj: built.group, x: lm.x, z: lm.z, rangeMult: 1.45 });
   }
 
   // Akhara Punching Sack near Prathamik Vidyalaya (-36, -60)
@@ -463,6 +465,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   sparringBag.castShadow = true;
   akharaFrame.add(pLeft, pRight, pTop, rope, sparringBag);
   root.add(akharaFrame);
+  lodItems.push({ obj: akharaFrame, x: -36, z: -60, rangeMult: 1.05 });
 
   // WALKABLE FURNISHED "APNA GHAR" WITH HINGED DOOR, HINGED WINDOWS, CUTAWAY ROOF & CEILING FAN!
   const playerHouseGroup = new THREE.Group();
@@ -694,6 +697,8 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   tDoor.rotation.y = Math.PI;
   homeToilet.add(tDoor);
   root.add(homeToilet);
+  lodItems.push({ obj: homeToilet, x: PLAYER_HOME_POS.x + 12, z: PLAYER_HOME_POS.z + 2, rangeMult: 1.15 });
+  lodItems.push({ obj: playerHouseGroup, x: PLAYER_HOME_POS.x, z: PLAYER_HOME_POS.z, rangeMult: 1.3 });
 
   smokeSources.push(new THREE.Vector3(PLAYER_HOME_POS.x - 2.3, 3.6, PLAYER_HOME_POS.z + 2.8));
 
@@ -711,6 +716,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     khetSign.add(pole);
   }
   root.add(khetSign);
+  lodItems.push({ obj: khetSign, x: -136, z: 72, rangeMult: 0.9 });
 
   // Build all 107 other village houses
   for (const h of world.houses) {
@@ -731,6 +737,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
       shutterMap: tex.shutterMap,
     });
     root.add(hMesh);
+    lodItems.push({ obj: hMesh, x: h.x, z: h.z, rangeMult: 1.0 });
     if (h.index % 14 === 0) smokeSources.push(new THREE.Vector3(h.x, h.h + 0.6, h.z));
   }
 
@@ -740,6 +747,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   chabutra.castShadow = true;
   chabutra.receiveShadow = true;
   root.add(chabutra);
+  lodItems.push({ obj: chabutra, x: -10, z: 8, rangeMult: 1.0 });
 
   // Shared GPU Wind Uniforms for realistic swaying grass & tree canopies (zero CPU overhead!)
   const foliageUniforms: { uTime: THREE.IUniform<number>; uWind: THREE.IUniform<number> } = {
@@ -1231,6 +1239,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     puddle.position.set(0.45, 0.15, 0);
     g.add(puddle);
     root.add(g);
+    lodItems.push({ obj: g, x: g.position.x, z: g.position.z, rangeMult: 0.78 });
   }
 
   // Electric Poles + Ceramic Insulators + Streetlight Hoods + Dual Sagging Wires (exact existing coordinates!)
@@ -1266,6 +1275,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
       pg.add(lampArm, hood, bulb);
     }
     root.add(pg);
+    lodItems.push({ obj: pg, x: p.x, z: p.z, rangeMult: 0.92 });
   }
   for (let i = 0; i < xPoles.length - 1; i++) {
     const a = xPoles[i];
@@ -1277,7 +1287,9 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
         const sag = zOff > 0 ? 0.68 : 0.56;
         pts.push(new THREE.Vector3(a.x + (b.x - a.x) * t, 7.22 - Math.sin(t * Math.PI) * sag, a.z + zOff));
       }
-      root.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), wireMat));
+      const wire = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), wireMat);
+      root.add(wire);
+      lodItems.push({ obj: wire, x: (a.x + b.x) * 0.5, z: a.z + zOff, rangeMult: 0.95 });
     }
   }
   for (const [lx, lz] of [
@@ -1364,13 +1376,14 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
       }
     }
     root.add(pg);
+    lodItems.push({ obj: pg, x: p.x, z: p.z, rangeMult: 0.96 });
     plotVisuals.set(p.id, { group: pg, soilMat, cropMeshes, lastKey: '' });
   }
 
   const updatePlots = (plots: FarmPlotDef[], time: number): void => {
     for (const p of plots) {
       const vis = plotVisuals.get(p.id);
-      if (!vis) continue;
+      if (!vis || !vis.group.visible) continue;
       const meta = CROP_META[p.crop];
       const key = `${p.crop}_${p.stage}_${Math.round(p.growth * 10)}_${p.watered ? 1 : 0}`;
       if (vis.lastKey !== key) {

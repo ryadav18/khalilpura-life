@@ -214,16 +214,24 @@ export class VillageAudio {
     this.rainGain.gain.setTargetAtTime((isRain ? 0.30 : 0) * damp, this.ctx.currentTime, 0.45);
     this.windGain.gain.setTargetAtTime((isWind ? 0.25 : isRain ? 0.095 : Math.max(0.014, 0.032 + breeze)) * damp, this.ctx.currentTime, 0.45);
 
-    // Distance-based Bazar murmur near Chowk/Bazar (12, 4) during daytime
+    // Distance-based Bazar & Gaon chatter murmur (richer near Chowk/Bazar 12,4, softly present across village lanes!)
     const dBazar = Math.hypot(playerX - 12, playerZ - 4);
-    const mktVol = isDay && !isRain && !inInterior ? Math.max(0, 1 - dBazar / 52) * 0.055 : 0;
-    this.marketGain?.gain.setTargetAtTime(mktVol, this.ctx.currentTime, 0.5);
+    const bazarBoost = Math.max(0, 1 - dBazar / 60) * 0.068;
+    const laneMurmur = isDay && !isRain && !inInterior ? 0.022 + Math.sin(nowSec * 0.42) * 0.008 : 0;
+    const mktVol = isDay && !isRain && !inInterior ? Math.max(laneMurmur, bazarBoost) : 0;
+    this.marketGain?.gain.setTargetAtTime(mktVol, this.ctx.currentTime, 0.45);
 
     // Distance-based Pokhar lapping water near (96, -38) edge
     const dPokhar = Math.max(0, Math.hypot(playerX - 96, playerZ + 38) - 28);
     const lapPulse = 0.72 + Math.sin(nowSec * 0.8) * 0.28;
     const watVol = !inInterior ? Math.max(0, 1 - dPokhar / 42) * 0.065 * lapPulse : 0;
     this.waterGain?.gain.setTargetAtTime(watVol, this.ctx.currentTime, 0.4);
+
+    // Subtle distant villager vocal chatter bursts during daytime so village feels lived-in!
+    if (isDay && !isRain && !inInterior && Math.random() < 0.008) {
+      const distFactor = dBazar < 45 ? 0.85 : 0.45;
+      this.playVoicePhrase(Math.random() < 0.45 ? 'F' : 'M', Math.random() < 0.2 ? 10 : Math.random() < 0.25 ? 65 : 34, 2 + Math.floor(Math.random() * 2), 0.35 * distFactor);
+    }
 
     if (isDay && !isRain && !inInterior && nowSec - this.lastBirdTime > 4 + Math.random() * 6) {
       this.lastBirdTime = nowSec;
@@ -670,7 +678,7 @@ export class VillageAudio {
     }
     this.stopSpeech();
     try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.voices.length > 0) {
         const utter = new SpeechSynthesisUtterance(text);
         const hiVoice = this.voices.find((v) => v.lang.toLowerCase().startsWith('hi'));
         const inVoice = this.voices.find((v) => v.lang.toLowerCase().includes('in'));
@@ -687,7 +695,8 @@ export class VillageAudio {
     } catch {
       // Fallback below
     }
-    this.playActionPop();
+    // Always audible warm human formant voice cadence fallback (works 100% offline in Android WebView!)
+    this.playVoicePhrase(gender, 32, Math.min(7, Math.max(3, Math.ceil(text.length / 10))), 0.95);
     onEnd?.();
   }
 
@@ -698,6 +707,47 @@ export class VillageAudio {
       }
     } catch {
       // ignore
+    }
+  }
+
+  /**
+   * Warm formant-synthesized human vocal phrase (child / woman / man / elder pitch)
+   * used for proximity village chatter and TTS-unavailable Android WebView fallback.
+   */
+  public playVoicePhrase(gender: 'M' | 'F' = 'M', age = 32, syllables = 3, volScale = 0.7): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const baseFreq = age < 15 ? 295 : gender === 'F' ? (age > 55 ? 205 : 235) : age > 55 ? 118 : 142;
+    const bus = this.sfxGain ?? this.masterGain;
+    let t = this.ctx.currentTime;
+    const count = Math.max(1, Math.min(8, syllables));
+    for (let i = 0; i < count; i++) {
+      const dur = 0.08 + Math.random() * 0.075;
+      const osc = this.ctx.createOscillator();
+      const f1 = this.ctx.createBiquadFilter();
+      const f2 = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      const pitch = baseFreq * (0.9 + Math.random() * 0.24) * (i === count - 1 ? 0.92 : 1.0);
+      osc.frequency.setValueAtTime(pitch, t);
+      osc.frequency.exponentialRampToValueAtTime(pitch * (0.94 + Math.random() * 0.14), t + dur);
+
+      f1.type = 'bandpass';
+      f1.frequency.setValueAtTime(480 + Math.random() * 280, t);
+      f1.Q.value = 3.2;
+
+      f2.type = 'bandpass';
+      f2.frequency.setValueAtTime(1250 + Math.random() * 750, t);
+      f2.Q.value = 4.0;
+
+      const peak = 0.042 * volScale * (i === 0 ? 1.05 : 0.85 + Math.random() * 0.25);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+      osc.connect(f1).connect(f2).connect(g).connect(bus);
+      osc.start(t);
+      osc.stop(t + dur + 0.015);
+      t += dur + 0.025 + Math.random() * 0.04;
     }
   }
 

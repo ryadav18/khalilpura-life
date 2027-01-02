@@ -46,6 +46,8 @@ export class PlayerController {
   public waterDepth = 0;
   private swimRippleAccum = 0;
   private stanceBlend = 0; // 0 stand, 1 crouch, 2 prone
+  private crawlPhase = 0;
+  private uprightBlend = 0;
   public boostFuel = 100;
   public boosting = false;
   public knockX = 0;
@@ -658,16 +660,16 @@ export class PlayerController {
           targetVz = dirZ * swimSpd;
         } else {
           const wadingFactor = this.waterDepth > 0.14 ? 0.78 : 1.0;
-          isRunningNow = this.stance === 'stand' && !this.blocking && (effSprint || mag > 0.88);
+          isRunningNow = this.stance === 'stand' && !this.blocking && effSprint;
           const baseSpeed = this.stance === 'prone'
-            ? 1.65
+            ? 1.45
             : this.stance === 'crouch'
-              ? 3.1
+              ? 2.85
               : this.blocking
                 ? 2.4
                 : isRunningNow
-                  ? 8.3
-                  : 5.1;
+                  ? 8.1
+                  : 5.0;
           const targetSpeed = baseSpeed * meta.speedMult * wadingFactor * Math.min(1, mag);
           targetVx = dirX * targetSpeed;
           targetVz = dirZ * targetSpeed;
@@ -837,8 +839,10 @@ export class PlayerController {
       }
 
       const leanTarget = this.isSwimming
-        ? THREE.MathUtils.clamp(-yawDelta * 0.4, -0.25, 0.25)
-        : THREE.MathUtils.clamp(-yawDelta * 0.28 * (0.4 + Math.min(1, this.smoothSpeed / 6)), -0.16, 0.16);
+        ? THREE.MathUtils.clamp(-yawDelta * 0.35, -0.22, 0.22)
+        : this.stance === 'prone'
+          ? 0
+          : THREE.MathUtils.clamp(-yawDelta * 0.14 * Math.min(1, this.smoothSpeed / 6), -0.075, 0.075);
       this.turnLean = damp(this.turnLean, leanTarget, 10, dt);
 
       if (this.attackTimer > 0) {
@@ -847,69 +851,77 @@ export class PlayerController {
         this.attackKind = 'none';
       }
 
-      // Pose offsets for crouch / prone / swim while keeping feet flush on stairs/ground!
+      // Advance crawl cycle smoothly when moving in prone or crouch
+      if (this.stance === 'prone' && this.smoothSpeed > 0.18) {
+        this.crawlPhase += dt * (3.6 + this.smoothSpeed * 2.1);
+      } else if (this.stance === 'crouch' && this.smoothSpeed > 0.2) {
+        this.crawlPhase += dt * (2.6 + this.smoothSpeed * 1.9);
+      }
+
+      // Keep root upright when standing/walking/crouching; lay completely flat flush on ground when prone!
       const isSwMoving = this.isSwimming && this.smoothSpeed > 0.45;
       const targetRootRotX = this.isSwimming
         ? isSwMoving
           ? 1.12 + Math.sin(this.animPhase * 0.5) * 0.06
           : 0.14
         : this.stance === 'prone'
-          ? 1.46
-          : this.stance === 'crouch'
-            ? 0.22
-            : 0;
-      const targetRootScaleY = this.isSwimming ? 1.0 : this.stance === 'crouch' ? 0.74 : 1.0;
+          ? Math.PI * 0.5 - 0.06
+          : 0;
       const targetRootY = this.isSwimming
         ? 0
         : this.stance === 'prone'
-          ? 0.18
+          ? 0.14 * sc
           : 0;
       const targetRootZ = this.isSwimming
         ? isSwMoving
           ? -0.35 * sc
           : 0
         : this.stance === 'prone'
-          ? -0.78 * sc
+          ? -0.55 * sc
           : 0;
+      const crouchAmt = THREE.MathUtils.clamp(this.stance === 'crouch' ? 1 : 0, 0, 1);
+      this.uprightBlend = damp(this.uprightBlend, crouchAmt, 12, dt);
 
-      // Drive skeletal GLB AnimationMixer (Idle, Walk, Run, TurnLeft, TurnRight, Jump, Block, Combat + Swim/Crouch/Prone poses!)
+      // Drive skeletal GLB AnimationMixer + post-mixer anatomical bone overrides!
       if (this.glbModel) {
         const gm = this.glbModel;
         gm.root.position.y = damp(gm.root.position.y, targetRootY, 14, dt);
         gm.root.position.z = damp(gm.root.position.z, targetRootZ, 14, dt);
         gm.root.rotation.x = damp(gm.root.rotation.x, targetRootRotX, 11, dt);
         gm.root.rotation.z = damp(gm.root.rotation.z, this.turnLean, 10, dt);
-        const curSy = damp(gm.root.scale.y, targetRootScaleY, 12, dt);
-        gm.root.scale.set(1.0, curSy, 1.0);
+        // Never squash scale.y — crouch uses real bent Hips/Thigh/Shin bones!
+        gm.root.scale.set(1.0, 1.0, 1.0);
 
-        gm.dandaProp.visible = this.dandaEquipped && !this.isSwimming;
-        gm.caneProp.visible = stageCfg.hasCane && !this.dandaEquipped && !this.isSwimming;
+        gm.dandaProp.visible = this.dandaEquipped && !this.isSwimming && this.stance !== 'prone';
+        gm.caneProp.visible = stageCfg.hasCane && !this.dandaEquipped && !this.isSwimming && this.stance === 'stand';
         gm.shadowBlob.visible = !this.isSwimming && this.waterDepth < 0.22;
         if (gm.shadowBlob.visible) {
           const heightAboveFloor = Math.max(0, this.y - finalG.y);
-          const shScale = Math.max(0.55, 1.0 - heightAboveFloor * 0.22);
-          gm.shadowBlob.position.y = (finalG.y - this.y) / Math.max(0.5, curSy) + 0.022;
-          gm.shadowBlob.scale.set(shScale, shScale, 1);
+          const shScale = this.stance === 'prone' ? 1.35 : Math.max(0.55, 1.0 - heightAboveFloor * 0.22);
+          gm.shadowBlob.position.y = finalG.y - this.y + 0.022;
+          gm.shadowBlob.scale.set(shScale, this.stance === 'prone' ? shScale * 1.45 : shScale, 1);
           (gm.shadowBlob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.2, 0.72 - heightAboveFloor * 0.2);
         }
 
-        if (this.attackTimer > 0 && !this.isSwimming) {
+        if (this.attackTimer > 0 && !this.isSwimming && this.stance !== 'prone') {
           // One-shot attack already triggered in startAttack()
         } else if (this.isSwimming) {
           gm.playAnim(isSwMoving ? 'Run' : 'Idle', 0.2, isSwMoving ? 0.65 : 0.7);
         } else if (!this.onGround) {
           if (gm.activeAnim !== 'Jump') gm.playAnim('Jump', 0.1, 1.0, true);
-        } else if (this.blocking) {
+        } else if (this.blocking && this.stance === 'stand') {
           gm.playAnim('Block', 0.12, 1.0);
         } else if (this.stance === 'prone') {
-          gm.playAnim(this.smoothSpeed > 0.2 ? 'Walk' : 'Idle', 0.18, this.smoothSpeed > 0.2 ? 0.55 : 0.25);
+          // Keep base clip at Idle so legs NEVER walk upright while lying flat!
+          gm.playAnim('Idle', 0.15, 0.45);
         } else if (this.stance === 'crouch') {
-          gm.playAnim(this.smoothSpeed > 0.25 ? 'Walk' : 'Idle', 0.16, this.smoothSpeed > 0.25 ? 0.78 : 0.75);
-        } else if (this.smoothSpeed > 5.8 * meta.speedMult) {
-          const ts = THREE.MathUtils.clamp(this.smoothSpeed / (8.3 * meta.speedMult), 0.85, 1.32);
+          // Keep base clip at Idle and drive real crouch-walk stride via bones below!
+          gm.playAnim('Idle', 0.14, 0.55);
+        } else if (isRunningNow && this.smoothSpeed > 5.3 * meta.speedMult) {
+          const ts = THREE.MathUtils.clamp(this.smoothSpeed / (8.1 * meta.speedMult), 0.85, 1.28);
           gm.playAnim('Run', 0.16, ts);
         } else if (this.smoothSpeed > 0.45) {
-          const ts = THREE.MathUtils.clamp(this.smoothSpeed / (5.1 * meta.speedMult), 0.65, 1.45);
+          const ts = THREE.MathUtils.clamp(this.smoothSpeed / (5.0 * meta.speedMult), 0.68, 1.38);
           gm.playAnim('Walk', 0.18, ts);
         } else if (Math.abs(yawDelta) > 0.22) {
           gm.playAnim(yawDelta > 0 ? 'TurnLeft' : 'TurnRight', 0.15, 1.15);
@@ -917,13 +929,92 @@ export class PlayerController {
           gm.playAnim('Idle', 0.22, 1.0);
         }
         gm.mixer.update(dt);
+
+        // Post-mixer anatomical bone overrides (real Hips, Spine, Chest, Neck, Head, Thigh, Shin, Arm!)
+        const b = gm.bones;
+        const hips = b.get('Hips');
+        const spine = b.get('Spine');
+        const chest = b.get('Chest');
+        const neck = b.get('Neck');
+        const head = b.get('Head');
+        const thighL = b.get('Thigh_L');
+        const thighR = b.get('Thigh_R');
+        const shinL = b.get('Shin_L');
+        const shinR = b.get('Shin_R');
+        const footL = b.get('Foot_L');
+        const footR = b.get('Foot_R');
+        const armL = b.get('UpperArm_L');
+        const armR = b.get('UpperArm_R');
+        const foreL = b.get('Forearm_L');
+        const foreR = b.get('Forearm_R');
+
+        if (this.stance === 'prone' && !this.isSwimming) {
+          // Real belly-crawl on the ground!
+          const moving = this.smoothSpeed > 0.18;
+          const cw = moving ? Math.sin(this.crawlPhase) : 0;
+          const breath = Math.sin(elapsed * 2.2) * 0.018;
+          if (hips) {
+            hips.position.y = stageCfg.hipRestY;
+            hips.rotation.set(0, cw * 0.11, 0);
+          }
+          if (spine) spine.rotation.set(-0.06 + breath, -cw * 0.08, 0);
+          if (chest) chest.rotation.set(-0.10 + breath, -cw * 0.08, 0);
+          if (neck) neck.rotation.set(-0.56, 0, 0);
+          if (head) head.rotation.set(-0.62, cw * 0.05, 0);
+
+          // Arms extended ahead pulling on elbows alternately
+          if (armL) armL.rotation.set(-2.32 + cw * 0.52, 0, -0.28);
+          if (armR) armR.rotation.set(-2.32 - cw * 0.52, 0, 0.28);
+          if (foreL) foreL.rotation.set(-0.88 - Math.max(0, cw) * 0.42, 0, 0);
+          if (foreR) foreR.rotation.set(-0.88 - Math.max(0, -cw) * 0.42, 0, 0);
+
+          // Legs flat behind with low alternating frog-crawl push
+          if (thighL) thighL.rotation.set(0.06 - (moving ? Math.max(0, -cw) * 0.34 : 0), 0, -0.14);
+          if (thighR) thighR.rotation.set(0.06 - (moving ? Math.max(0, cw) * 0.34 : 0), 0, 0.14);
+          if (shinL) shinL.rotation.set(0.18 + (moving ? Math.max(0, -cw) * 0.62 : 0), 0, 0);
+          if (shinR) shinR.rotation.set(0.18 + (moving ? Math.max(0, cw) * 0.62 : 0), 0, 0);
+          if (footL) footL.rotation.set(0.65, 0, 0);
+          if (footR) footR.rotation.set(0.65, 0, 0);
+        } else if (this.stance === 'crouch' && !this.isSwimming) {
+          // Real bent-knee stealth crouch (feet planted flush, NO scale.y squash!)
+          const moving = this.smoothSpeed > 0.2;
+          const sw = moving ? Math.sin(this.crawlPhase) : 0;
+          const bob = moving ? Math.abs(sw) * 0.032 : Math.sin(elapsed * 2.5) * 0.008;
+          if (hips) {
+            hips.position.y = stageCfg.hipRestY - 0.29 + bob;
+            hips.rotation.set(0.10, sw * 0.08, 0);
+          }
+          if (spine) spine.rotation.set(0.18, -sw * 0.05, 0);
+          if (chest) chest.rotation.set(0.12, -sw * 0.05, 0);
+          if (neck) neck.rotation.set(-0.16, 0, 0);
+          if (head) head.rotation.set(-0.22, 0, 0);
+
+          if (thighL) thighL.rotation.set(-1.08 + sw * 0.34, 0, -0.06);
+          if (thighR) thighR.rotation.set(-1.08 - sw * 0.34, 0, 0.06);
+          if (shinL) shinL.rotation.set(1.36 - Math.max(0, sw) * 0.25, 0, 0);
+          if (shinR) shinR.rotation.set(1.36 - Math.max(0, -sw) * 0.25, 0, 0);
+          if (footL) footL.rotation.set(-0.28, 0, 0);
+          if (footR) footR.rotation.set(-0.28, 0, 0);
+
+          if (armL) armL.rotation.set(-0.35 - sw * 0.24, 0, -0.14);
+          if (armR) armR.rotation.set(-0.35 + sw * 0.24, 0, 0.14);
+          if (foreL) foreL.rotation.set(-0.82, 0, 0);
+          if (foreR) foreR.rotation.set(-0.82, 0, 0);
+        } else if (!this.isSwimming && this.attackTimer <= 0 && !this.blocking) {
+          // Upright Humanistic Posture Stabilizer — eliminates forward hunched lean while walking/running!
+          if (hips) hips.rotation.x *= isRunningNow ? 0.35 : 0.08;
+          if (spine) spine.rotation.x *= isRunningNow ? 0.38 : 0.10;
+          if (chest) chest.rotation.x *= isRunningNow ? 0.40 : 0.10;
+          if (neck) neck.rotation.x = THREE.MathUtils.lerp(neck.rotation.x, 0, 0.78);
+        }
+
         gm.setTalkingPulse(this.talking, elapsed);
       } else {
         // Fallback procedural rig animation while GLB loads or if unavailable
         this.rig.shadowBlob.visible = !this.isSwimming && this.waterDepth < 0.22;
         if (this.rig.shadowBlob.visible) {
           const heightAboveFloor = Math.max(0, this.y - finalG.y);
-          const shScale = Math.max(0.55, 1.0 - heightAboveFloor * 0.22);
+          const shScale = this.stance === 'prone' ? 1.35 : Math.max(0.55, 1.0 - heightAboveFloor * 0.22);
           this.rig.shadowBlob.position.y = (finalG.y - this.y) / (this.rig.root.scale.y || 1) + 0.022;
           this.rig.shadowBlob.scale.set(shScale, shScale, 1);
         }
@@ -937,32 +1028,53 @@ export class PlayerController {
 
         const sinP = Math.sin(this.animPhase);
         const cosP = Math.cos(this.animPhase);
-        const ampLeg = (0.56 + this.runBlend * 0.34) * this.moveBlend;
-        const hunch = stage === 'budhapa' ? 0.13 : 0;
+        const cw = this.smoothSpeed > 0.18 ? Math.sin(this.crawlPhase) : 0;
+        const ampLeg = (0.52 + this.runBlend * 0.32) * this.moveBlend;
+        const hunch = stage === 'budhapa' ? 0.08 : 0;
         const landDip = Math.sin(this.landSquash * Math.PI) * 0.11;
         this.rig.bodyGroup.position.x = cosP * 0.014 * this.moveBlend;
         this.rig.bodyGroup.position.y =
           this.stance === 'prone'
-            ? 0.22
-            : 0.90 * targetRootScaleY + Math.abs(sinP) * (0.045 + this.runBlend * 0.045) * this.moveBlend - landDip;
+            ? 0.16
+            : this.stance === 'crouch'
+              ? 0.62 + Math.abs(cw) * 0.03 - landDip
+              : 0.90 + Math.abs(sinP) * (0.042 + this.runBlend * 0.04) * this.moveBlend - landDip;
         this.rig.bodyGroup.position.z = this.stance === 'prone' ? -0.45 : 0;
         this.rig.bodyGroup.rotation.set(
           this.isSwimming
             ? targetRootRotX
             : this.stance === 'prone'
-              ? 1.44
-              : (0.05 + this.runBlend * 0.11) * this.moveBlend + hunch + (this.stance === 'crouch' ? 0.25 : 0),
-          sinP * 0.06 * this.moveBlend,
+              ? 1.48
+              : this.stance === 'crouch'
+                ? 0.22
+                : this.runBlend * 0.055 * this.moveBlend + hunch,
+          sinP * 0.05 * this.moveBlend,
           this.turnLean,
         );
-        this.rig.legLPivot.rotation.x = this.isSwimming ? sinP * 0.45 : sinP * ampLeg;
-        this.rig.legRPivot.rotation.x = this.isSwimming ? -sinP * 0.45 : -sinP * ampLeg;
-        this.rig.kneeLPivot.rotation.x = Math.max(0, sinP) * 0.68 * this.moveBlend + landDip * 2.2 + (this.stance === 'crouch' ? 0.55 : 0);
-        this.rig.kneeRPivot.rotation.x = Math.max(0, -sinP) * 0.68 * this.moveBlend + landDip * 2.2 + (this.stance === 'crouch' ? 0.55 : 0);
-        this.rig.armLPivot.rotation.x = this.isSwimming ? -1.4 + sinP * 0.65 : -sinP * 0.56 * this.moveBlend;
-        this.rig.armRPivot.rotation.x = this.isSwimming ? -1.4 - sinP * 0.65 : this.dandaEquipped ? -0.52 : sinP * 0.56 * this.moveBlend;
-        this.rig.dandaMesh.visible = this.dandaEquipped && !this.isSwimming;
-        this.rig.caneMesh.visible = stageCfg.hasCane && !this.dandaEquipped && !this.isSwimming;
+        if (this.stance === 'prone') {
+          this.rig.legLPivot.rotation.x = -Math.max(0, -cw) * 0.32;
+          this.rig.legRPivot.rotation.x = -Math.max(0, cw) * 0.32;
+          this.rig.kneeLPivot.rotation.x = Math.max(0, -cw) * 0.55;
+          this.rig.kneeRPivot.rotation.x = Math.max(0, cw) * 0.55;
+          this.rig.armLPivot.rotation.x = -2.25 + cw * 0.45;
+          this.rig.armRPivot.rotation.x = -2.25 - cw * 0.45;
+        } else if (this.stance === 'crouch') {
+          this.rig.legLPivot.rotation.x = -0.95 + cw * 0.3;
+          this.rig.legRPivot.rotation.x = -0.95 - cw * 0.3;
+          this.rig.kneeLPivot.rotation.x = 1.25;
+          this.rig.kneeRPivot.rotation.x = 1.25;
+          this.rig.armLPivot.rotation.x = -0.35 - cw * 0.22;
+          this.rig.armRPivot.rotation.x = -0.35 + cw * 0.22;
+        } else {
+          this.rig.legLPivot.rotation.x = this.isSwimming ? sinP * 0.45 : sinP * ampLeg;
+          this.rig.legRPivot.rotation.x = this.isSwimming ? -sinP * 0.45 : -sinP * ampLeg;
+          this.rig.kneeLPivot.rotation.x = Math.max(0, sinP) * 0.65 * this.moveBlend + landDip * 2.2;
+          this.rig.kneeRPivot.rotation.x = Math.max(0, -sinP) * 0.65 * this.moveBlend + landDip * 2.2;
+          this.rig.armLPivot.rotation.x = this.isSwimming ? -1.4 + sinP * 0.65 : -sinP * 0.52 * this.moveBlend;
+          this.rig.armRPivot.rotation.x = this.isSwimming ? -1.4 - sinP * 0.65 : this.dandaEquipped ? -0.52 : sinP * 0.52 * this.moveBlend;
+        }
+        this.rig.dandaMesh.visible = this.dandaEquipped && !this.isSwimming && this.stance !== 'prone';
+        this.rig.caneMesh.visible = stageCfg.hasCane && !this.dandaEquipped && !this.isSwimming && this.stance === 'stand';
         animateBlink(this.rig, elapsed, 0.5);
         animateMouthTalk(this.rig, this.talking, elapsed);
       }

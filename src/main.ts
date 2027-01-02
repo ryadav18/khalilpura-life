@@ -12,7 +12,7 @@ async function initNative(): Promise<void> {
     // Web browser fallback
   }
   try {
-    await ScreenOrientation.unlock();
+    await ScreenOrientation.lock({ orientation: 'landscape' });
   } catch {
     // Web browser fallback
   }
