@@ -12,10 +12,13 @@ async function initNative(): Promise<void> {
     // Web browser fallback
   }
   try {
-    await ScreenOrientation.lock({ orientation: 'landscape' });
+    await ScreenOrientation.unlock();
   } catch {
     // Web browser fallback
   }
+  window.addEventListener('orientationchange', () => {
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 120);
+  });
   try {
     CapApp.addListener('backButton', () => {
       if (hudRef) {

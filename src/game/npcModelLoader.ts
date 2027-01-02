@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { applySubsurfaceScattering, getGlobalPBR } from './pbrTextures';
+import { PLAYER_SSS_SUN_DIR } from './playerModelLoader';
 import type { VillagerNPC, WeatherType } from './types';
 
 export type NpcArchetype =
@@ -112,6 +114,7 @@ export function instantiateNpcFromGLTF(archetype: NpcArchetype, gltf: GLTF): Poo
   let headBone: THREE.Object3D | null = null;
   let handRBone: THREE.Object3D | null = null;
 
+  const pbr = getGlobalPBR();
   model.traverse((obj) => {
     if (obj.name === 'Head') headBone = obj;
     if (obj.name === 'Hand_R') handRBone = obj;
@@ -127,11 +130,53 @@ export function instantiateNpcFromGLTF(archetype: NpcArchetype, gltf: GLTF): Poo
         const std = m as THREE.MeshStandardMaterial;
         if (std.name === 'mat_0' || std.name === 'mat_1' || std.name === 'mat_2' || std.name === 'mat_4' || std.name === 'mat_5') {
           const cloned = std.clone();
-          if (std.name === 'mat_0') tintMats.torso = cloned;
-          else if (std.name === 'mat_1') tintMats.bottom = cloned;
-          else if (std.name === 'mat_2') tintMats.skin = cloned;
-          else if (std.name === 'mat_4') tintMats.hair = cloned;
-          else if (std.name === 'mat_5') tintMats.gamcha = cloned;
+          if (std.name === 'mat_0') {
+            tintMats.torso = cloned;
+            cloned.normalMap = pbr.fabric.normal;
+            cloned.normalScale.set(0.45, 0.45);
+            cloned.roughnessMap = pbr.fabric.roughness;
+            cloned.roughness = 0.88;
+            cloned.metalness = 0.0;
+          } else if (std.name === 'mat_1') {
+            tintMats.bottom = cloned;
+            cloned.normalMap = pbr.fabric.normal;
+            cloned.normalScale.set(0.45, 0.45);
+            cloned.roughnessMap = pbr.fabric.roughness;
+            cloned.roughness = 0.9;
+            cloned.metalness = 0.0;
+          } else if (std.name === 'mat_2') {
+            tintMats.skin = cloned;
+            cloned.normalMap = pbr.skin.normal;
+            cloned.normalScale.set(0.32, 0.32);
+            cloned.roughnessMap = pbr.skin.roughness;
+            cloned.aoMap = pbr.skin.ao;
+            cloned.aoMapIntensity = 0.38;
+            cloned.roughness = 0.62;
+            cloned.metalness = 0.0;
+            cloned.envMapIntensity = 0.95;
+            applySubsurfaceScattering(cloned, 'npc-skin', 0xe86b4a, 0.34, PLAYER_SSS_SUN_DIR);
+          } else if (std.name === 'mat_4') {
+            tintMats.hair = cloned;
+            cloned.roughness = 0.55;
+            cloned.metalness = 0.04;
+          } else if (std.name === 'mat_5') {
+            tintMats.gamcha = cloned;
+            cloned.normalMap = pbr.fabric.normal;
+            cloned.normalScale.set(0.5, 0.5);
+            cloned.roughnessMap = pbr.fabric.roughness;
+            cloned.roughness = 0.86;
+          }
+          cloned.needsUpdate = true;
+          return cloned;
+        }
+        if (std && std.isMeshStandardMaterial && /metal|steel|brass|iron|lota|tool/i.test(std.name)) {
+          const cloned = std.clone();
+          cloned.normalMap = pbr.metalBrushed.normal;
+          cloned.roughnessMap = pbr.metalBrushed.roughness;
+          cloned.metalness = Math.max(cloned.metalness, 0.8);
+          cloned.roughness = 0.35;
+          cloned.envMapIntensity = 1.4;
+          cloned.needsUpdate = true;
           return cloned;
         }
         return m;

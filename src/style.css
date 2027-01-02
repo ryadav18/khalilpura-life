@@ -495,11 +495,14 @@ body,
 }
 
 .fps-tag {
-  font-size: 9px;
-  color: var(--muted);
-  background: rgba(20, 12, 8, 0.65);
-  padding: 2px 7px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  background: rgba(14, 18, 26, 0.82);
+  padding: 2.5px 8px;
   border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
 }
 
 /* Busy Overlay */
@@ -540,12 +543,12 @@ body,
 .dialogue-box {
   pointer-events: auto;
   position: fixed;
-  bottom: 18px;
+  bottom: max(136px, calc(env(safe-area-inset-bottom) + 122px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 22;
-  width: min(380px, 56vw);
-  background: rgba(31, 20, 12, 0.94);
+  width: min(330px, 46vw);
+  background: rgba(31, 20, 12, 0.92);
   border: 1px solid var(--gold);
   border-radius: 16px;
   padding: 10px 14px;
@@ -1168,10 +1171,10 @@ body,
 
 .story-cutin {
   position: fixed;
-  top: 76px;
+  top: 142px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 25;
+  z-index: 32;
   pointer-events: none;
   width: min(410px, 82vw);
   text-align: center;
@@ -2022,6 +2025,449 @@ body,
   border-radius: 99px;
   display: inline-block;
 }
+
+/* ─── v9.0.0 Cinematic Opening Screen (Logo + Ken Burns Splash) ─── */
+.title-bg {
+  animation: v9KenBurns 22s ease-in-out infinite alternate;
+  background-size: cover;
+  background-position: center;
+}
+@keyframes v9KenBurns {
+  0% { transform: scale(1.0) translate3d(0, 0, 0); }
+  100% { transform: scale(1.1) translate3d(-1.5%, -1.2%, 0); }
+}
+.title-scrim {
+  background: radial-gradient(circle at center, rgba(16, 12, 22, 0.28) 0%, rgba(12, 10, 18, 0.78) 100%) !important;
+}
+.v9-title-card {
+  max-width: 540px;
+  padding: 20px 24px 18px;
+  border-radius: 26px;
+  background: linear-gradient(160deg, rgba(28, 22, 38, 0.84) 0%, rgba(18, 13, 12, 0.88) 100%);
+  border: 1.5px solid rgba(250, 204, 21, 0.56);
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+.title-logo-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+.title-logo-img {
+  width: 84px;
+  height: 84px;
+  border-radius: 22px;
+  object-fit: cover;
+  border: 2px solid rgba(253, 224, 71, 0.82);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 22px rgba(244, 185, 66, 0.36);
+}
+.btn-gold-glow {
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.45) !important;
+}
+.title-load-bar {
+  width: 100%;
+  height: 4px;
+  margin: 12px 0 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.title-load-fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #f59e0b, #fef08a, #10b981);
+  animation: v9Shimmer 2.4s linear infinite;
+  background-size: 200% 100%;
+}
+@keyframes v9Shimmer {
+  0% { background-position: 0% 0%; }
+  100% { background-position: 200% 0%; }
+}
+
+/* ─── Weather Screen-Edge FX & Underwater Swimming Tint (Zero GPU WebGL cost!) ─── */
+.weather-edge-fx {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+.weather-edge-fx.rain-on {
+  opacity: 0.46;
+  background:
+    repeating-linear-gradient(
+      104deg,
+      transparent 0px,
+      transparent 46px,
+      rgba(200, 232, 255, 0.34) 47px,
+      transparent 49px
+    ),
+    radial-gradient(ellipse at center, transparent 58%, rgba(120, 175, 215, 0.28) 100%);
+  animation: v9RainSlide 0.48s linear infinite;
+}
+.weather-edge-fx.wind-on {
+  opacity: 0.42;
+  background:
+    repeating-linear-gradient(
+      172deg,
+      transparent 0px,
+      transparent 64px,
+      rgba(222, 184, 128, 0.34) 66px,
+      transparent 70px
+    ),
+    radial-gradient(ellipse at center, transparent 52%, rgba(186, 136, 76, 0.28) 100%);
+}
+@keyframes v9RainSlide {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: -36px 90px, 0 0; }
+}
+.underwater-tint {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  background: radial-gradient(ellipse at center, rgba(14, 165, 233, 0.08) 38%, rgba(2, 132, 199, 0.46) 100%);
+}
+.underwater-tint.on {
+  opacity: 1;
+}
+
+/* ─── Compass Bar, Race / Encounter / Cool Pills ─── */
+.compass-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 36, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.compass-sep { opacity: 0.45; }
+.race-pill,
+.enc-pill,
+.cool-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+.race-pill {
+  background: rgba(2, 132, 199, 0.78);
+  color: #f0f9ff;
+}
+.race-pill button,
+.cool-pill button {
+  border: none;
+  border-radius: 8px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+.enc-pill {
+  background: rgba(217, 119, 6, 0.85);
+  color: #fffbeb;
+  cursor: pointer;
+}
+.cool-pill {
+  background: rgba(15, 118, 110, 0.86);
+  color: #f0fdfa;
+}
+
+/* ─── Accent Hub Star, Radial Quick Wheel & Auto-Fade Idle HUD ─── */
+.icon-btn.accent-hub {
+  color: #fde047 !important;
+  font-size: 16px;
+  font-weight: 900;
+  border-color: rgba(253, 224, 71, 0.7) !important;
+}
+.radial-menu {
+  position: fixed;
+  top: 58px;
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 28;
+  display: grid;
+  grid-template-columns: repeat(3, 64px);
+  gap: 8px;
+  padding: 10px;
+  border-radius: 20px;
+  background: linear-gradient(155deg, rgba(28, 34, 48, 0.92), rgba(14, 18, 28, 0.94));
+  border: 1px solid rgba(253, 224, 71, 0.45);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52);
+  pointer-events: auto;
+}
+.radial-item {
+  height: 56px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(15, 23, 36, 0.45));
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 700;
+}
+.radial-item b {
+  font-size: 17px;
+  color: #fde047;
+  line-height: 1;
+}
+.radial-item:active {
+  transform: scale(0.92);
+}
+
+.hud-idle .hud-tl,
+.hud-idle .hud-tr,
+.hud-idle .controls-br,
+.hud-idle .joy-zone {
+  opacity: 0.65;
+  transition: opacity 0.45s ease;
+}
+.hud-tl,
+.hud-tr,
+.controls-br,
+.joy-zone {
+  transition: opacity 0.18s ease;
+}
+
+/* ─── Photo Mode ─── */
+.photo-active .hud-tl,
+.photo-active .hud-tc,
+.photo-active .hud-tr,
+.photo-active .controls-br,
+.photo-active .drive-panel,
+.photo-active .joy-zone,
+.photo-active .radial-menu {
+  display: none !important;
+}
+.photo-bar {
+  position: fixed;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 18px;
+  background: rgba(15, 23, 36, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  pointer-events: auto;
+}
+.photo-filters {
+  display: flex;
+  gap: 6px;
+}
+.photo-chip {
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.photo-exit {
+  padding: 6px 12px !important;
+  font-size: 11px !important;
+}
+
+/* ─── Khalilpura Hub Tabs, Cricket/Fishing Timing Bar & Badge Grid ─── */
+.hub-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.hub-tabs button {
+  padding: 6px 3px;
+  border-radius: 10px;
+  background: rgba(255, 244, 223, 0.08);
+  border: 1px solid rgba(244, 185, 66, 0.26);
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.hub-tabs button.active {
+  background: var(--gold);
+  color: #1c1008;
+  border-color: #fff2cc;
+}
+.hub-box {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.hub-box h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #fde68a;
+}
+.timing-bar {
+  position: relative;
+  height: 22px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #991b1b, #d97706 32%, #d97706 68%, #991b1b);
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  margin: 8px 0;
+  overflow: hidden;
+}
+.timing-green {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 36%;
+  width: 28%;
+  background: rgba(34, 197, 94, 0.78);
+  border-left: 2px solid #bbf7d0;
+  border-right: 2px solid #bbf7d0;
+}
+.timing-green.wide {
+  left: 24%;
+  width: 52%;
+}
+.timing-needle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  margin-left: -2.5px;
+  background: #ffffff;
+  box-shadow: 0 0 8px #fff;
+}
+.badge-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.badge-chip {
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(15, 23, 36, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  opacity: 0.52;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.badge-chip.on {
+  opacity: 1;
+  border-color: rgba(250, 204, 21, 0.72);
+  background: rgba(120, 53, 15, 0.38);
+}
+.badge-chip b { font-size: 11px; color: #fde68a; }
+.badge-chip span { font-size: 9px; color: #cbd5e1; }
+.mini-tag {
+  font-size: 9px;
+  font-weight: 900;
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  border-radius: 8px;
+  padding: 2px 6px;
+}
+
+/* ─── Full Portrait + Landscape Auto-Rotation Responsive Layout ─── */
+@media (orientation: portrait) {
+  .v9-title-card {
+    width: 92vw;
+    padding: 18px 16px;
+  }
+  .title-logo-img {
+    width: 72px;
+    height: 72px;
+  }
+  .hud-tl {
+    max-width: 58vw;
+    gap: 4px;
+  }
+  .needs-strip {
+    grid-template-columns: repeat(3, 1fr);
+    padding: 4px 6px;
+  }
+  .hud-tc {
+    top: max(124px, calc(env(safe-area-inset-top) + 118px));
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 92vw;
+  }
+  .hud-tr .tr-btns {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 158px;
+  }
+  .minimap-wrap {
+    width: 96px !important;
+    height: 96px !important;
+  }
+  #minimap-canvas {
+    width: 96px !important;
+    height: 96px !important;
+  }
+  .joy-zone {
+    width: 116px;
+    height: 116px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    left: max(8px, env(safe-area-inset-left));
+  }
+  .joy-base {
+    width: 94px;
+    height: 94px;
+  }
+  .controls-br {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 6px;
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .secondary-btns {
+    max-width: 180px;
+    gap: 5px;
+  }
+  .ctrl-round {
+    width: 42px;
+    height: 42px;
+  }
+  .action-btn {
+    width: 82px;
+    height: 82px;
+  }
+  .hub-tabs {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .fullmap-layout {
+    flex-direction: column;
+    align-items: center;
+  }
+}
+
 
 
 

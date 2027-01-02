@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { CROP_META, PLAYER_HOME_POS, POKHAR_CENTER } from './constants';
+import { applyHeightFog, applySubsurfaceScattering, getGlobalPBR } from './pbrTextures';
 import { createPokharWater } from './shaders';
 import type { TextureBundle } from './textures';
 import type { FarmPlotDef, HouseDef, LandmarkDef, VehicleDef } from './types';
@@ -9,6 +11,13 @@ export interface BuiltVillage {
   root: THREE.Group;
   waterUniforms: Record<string, THREE.IUniform>;
   foliageUniforms: { uTime: THREE.IUniform<number>; uWind: THREE.IUniform<number> };
+  sssSunDirUniform: THREE.IUniform<THREE.Vector3>;
+  volFogUniforms: {
+    uVolFogColor: THREE.IUniform<THREE.Color>;
+    uVolFogDensity: THREE.IUniform<number>;
+    uVolFogHeight: THREE.IUniform<number>;
+  };
+  pokharReflector: Reflector | null;
   windowGlowMat: THREE.MeshStandardMaterial;
   bulbGlowMat: THREE.MeshBasicMaterial;
   groundMat: THREE.MeshStandardMaterial;
@@ -45,64 +54,152 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   const smokeSources: THREE.Vector3[] = [];
   const lodItems: Array<{ obj: THREE.Object3D; x: number; z: number; rangeMult: number }> = [];
 
-  const groundMat = new THREE.MeshStandardMaterial({ map: tex.grassMap, roughness: 0.94, metalness: 0.0 });
+  const pbr = getGlobalPBR();
+  const sssSunDirUniform: THREE.IUniform<THREE.Vector3> = { value: new THREE.Vector3(0.5, 0.7, 0.35).normalize() };
+  const volFogUniforms = {
+    uVolFogColor: { value: new THREE.Color('#dfe8f0') },
+    uVolFogDensity: { value: 0.0022 },
+    uVolFogHeight: { value: 11.5 },
+  };
+
+  // Full PBR Materials: Albedo (sRGB) + Procedural FBM Normal + Roughness + AO + Height Volumetric Fog!
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: tex.grassMap,
+    normalMap: pbr.grass.normal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: pbr.grass.roughness,
+    aoMap: pbr.grass.ao,
+    aoMapIntensity: 0.55,
+    roughness: 0.94,
+    metalness: 0.0,
+  });
+  applyHeightFog(groundMat, 'ground', volFogUniforms);
+
   const roadMat = new THREE.MeshStandardMaterial({
     map: tex.roadMap,
-    bumpMap: tex.roadBump,
-    bumpScale: 0.08,
+    normalMap: pbr.road.normal,
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    roughnessMap: pbr.road.roughness,
+    aoMap: pbr.road.ao,
+    aoMapIntensity: 0.65,
     roughness: 0.86,
-    metalness: 0.05,
+    metalness: 0.08,
+    envMapIntensity: 1.25,
   });
+  applyHeightFog(roadMat, 'road', volFogUniforms);
+
   const galiMat = new THREE.MeshStandardMaterial({
     map: tex.kharanjaMap,
-    bumpMap: tex.kharanjaBump,
-    bumpScale: 0.14,
+    normalMap: pbr.kharanja.normal,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: pbr.kharanja.roughness,
+    aoMap: pbr.kharanja.ao,
+    aoMapIntensity: 0.72,
     roughness: 0.88,
-    metalness: 0.03,
+    metalness: 0.04,
   });
+  applyHeightFog(galiMat, 'gali', volFogUniforms);
+
   const shoulderMat = new THREE.MeshStandardMaterial({
     map: tex.soilMap,
     color: '#c2a47c',
+    normalMap: pbr.plaster.normal,
+    normalScale: new THREE.Vector2(0.75, 0.75),
     roughness: 0.97,
     metalness: 0.0,
   });
+  applyHeightFog(shoulderMat, 'shoulder', volFogUniforms);
+
   const brickMat = new THREE.MeshStandardMaterial({
     map: tex.brickMap,
-    bumpMap: tex.brickBump,
-    bumpScale: 0.09,
-    roughness: 0.86,
+    normalMap: pbr.brick.normal,
+    normalScale: new THREE.Vector2(1.2, 1.2),
+    roughnessMap: pbr.brick.roughness,
+    aoMap: pbr.brick.ao,
+    aoMapIntensity: 0.72,
+    roughness: 0.88,
   });
+  applyHeightFog(brickMat, 'brick', volFogUniforms);
+
   const mudMat = new THREE.MeshStandardMaterial({
     map: tex.mudWallMap,
-    bumpMap: tex.plasterBump,
-    bumpScale: 0.07,
-    roughness: 0.95,
+    normalMap: pbr.plaster.normal,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughnessMap: pbr.plaster.roughness,
+    aoMap: pbr.plaster.ao,
+    aoMapIntensity: 0.52,
+    roughness: 0.94,
   });
+  applyHeightFog(mudMat, 'mud', volFogUniforms);
+
   const khaprailMat = new THREE.MeshStandardMaterial({
     map: tex.khaprailMap,
-    bumpMap: tex.khaprailBump,
-    bumpScale: 0.12,
-    roughness: 0.82,
+    normalMap: pbr.khaprail.normal,
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughnessMap: pbr.khaprail.roughness,
+    aoMap: pbr.khaprail.ao,
+    aoMapIntensity: 0.7,
+    roughness: 0.8,
   });
-  const tinMat = new THREE.MeshStandardMaterial({ map: tex.tinMap, roughness: 0.45, metalness: 0.55 });
+  applyHeightFog(khaprailMat, 'khaprail', volFogUniforms);
+
+  const tinMat = new THREE.MeshStandardMaterial({
+    map: tex.tinMap,
+    normalMap: pbr.metalBrushed.normal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: pbr.metalBrushed.roughness,
+    roughness: 0.36,
+    metalness: 0.72,
+    envMapIntensity: 1.35,
+  });
   const concreteMat = new THREE.MeshStandardMaterial({
     map: tex.concreteMap,
-    bumpMap: tex.concreteBump,
-    bumpScale: 0.05,
-    roughness: 0.9,
+    normalMap: pbr.concrete.normal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: pbr.concrete.roughness,
+    aoMap: pbr.concrete.ao,
+    aoMapIntensity: 0.62,
+    roughness: 0.88,
   });
-  const doorMat = new THREE.MeshStandardMaterial({ map: tex.doorMap, roughness: 0.78 });
+  applyHeightFog(concreteMat, 'concrete', volFogUniforms);
+
+  const doorMat = new THREE.MeshStandardMaterial({
+    map: tex.doorMap,
+    normalMap: pbr.bark.normal,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    roughness: 0.74,
+  });
   const windowGlowMat = new THREE.MeshStandardMaterial({
     map: tex.windowGlowMap,
     emissive: new THREE.Color('#ffaa3b'),
     emissiveMap: tex.windowGlowMap,
     emissiveIntensity: 0.0,
-    roughness: 0.3,
+    roughness: 0.22,
+    metalness: 0.2,
+    envMapIntensity: 1.2,
   });
-  const bulbGlowMat = new THREE.MeshBasicMaterial({ color: '#ffe5a3' });
-  const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#2b2d30', roughness: 0.5, metalness: 0.7 });
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#6b472d', roughness: 0.88 });
-  const tankMat = new THREE.MeshStandardMaterial({ color: '#1b1d20', roughness: 0.42, metalness: 0.1 });
+  // HDR bright bulb color triggers selective UnrealBloomPass!
+  const bulbGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 1.15, 0.68) });
+  const darkMetalMat = new THREE.MeshStandardMaterial({
+    color: '#2b2d30',
+    normalMap: pbr.metalBrushed.normal,
+    normalScale: new THREE.Vector2(0.4, 0.4),
+    roughness: 0.32,
+    metalness: 0.86,
+    envMapIntensity: 1.25,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: '#6b472d',
+    normalMap: pbr.bark.normal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.84,
+  });
+  const tankMat = new THREE.MeshStandardMaterial({
+    color: '#1b1d20',
+    roughness: 0.36,
+    metalness: 0.18,
+    envMapIntensity: 1.1,
+  });
 
   // Ground plane preserved for 640m x 640m Khalilpura open world
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(760, 760), groundMat);
@@ -196,15 +293,39 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   wetMudRing.position.y = 0.068;
   pondGroup.add(bankRing, wetMudRing);
 
+  // Live PLANAR Reflector mirror right beneath Pokhar water (reflects real temple, trees, sky, clouds, houses & player!)
+  let pokharReflector: Reflector | null = null;
+  try {
+    const reflGeo = new THREE.CircleGeometry(1, 40);
+    pokharReflector = new Reflector(reflGeo, {
+      clipBias: 0.004,
+      textureWidth: 256,
+      textureHeight: 256,
+      color: 0x8eaeb5,
+    });
+    pokharReflector.scale.set(POKHAR_CENTER.rx * 0.99, POKHAR_CENTER.rz * 0.99, 1);
+    pokharReflector.rotation.x = -Math.PI / 2;
+    pokharReflector.position.y = 0.072;
+    pondGroup.add(pokharReflector);
+  } catch {
+    pokharReflector = null;
+  }
+
   const { mesh: waterMesh, uniforms: waterUniforms } = createPokharWater(POKHAR_CENTER.rx, POKHAR_CENTER.rz);
+  waterMesh.position.y = 0.095;
   pondGroup.add(waterMesh);
 
-  // Stepped concrete ghat + twin diya lamp bollards at west bank!
+  // Detailed stepped concrete ghat + molded stair nosings + twin diya lamp bollards at west bank!
+  const nosingMat = new THREE.MeshStandardMaterial({ color: '#dcd2c0', roughness: 0.68, normalMap: pbr.concrete.normal });
   for (let s = 0; s < 5; s++) {
+    const sx = -POKHAR_CENTER.rx + 1.6 + s * 1.15;
+    const sy = 0.42 - s * 0.09;
     const step = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.24, 13), concreteMat);
-    step.position.set(-POKHAR_CENTER.rx + 1.6 + s * 1.15, 0.42 - s * 0.09, 0);
+    step.position.set(sx, sy, 0);
     step.receiveShadow = true;
-    pondGroup.add(step);
+    const nosing = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 13.06), nosingMat);
+    nosing.position.set(sx + 1.24, sy + 0.11, 0);
+    pondGroup.add(step, nosing);
   }
   for (const lz of [-6.0, 6.0]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 1.75, 8), concreteMat);
@@ -738,42 +859,48 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     return geo;
   };
 
-  // Shared PBR botanical materials (alpha-cutout leaf clusters + bark + wind sway!)
+  // Shared PBR botanical materials (alpha-cutout leaf clusters + full bark PBR + wind sway + sunlit SSS!)
   const trunkMat = new THREE.MeshStandardMaterial({
     color: '#7a593f',
     map: tex.barkMap,
-    bumpMap: tex.barkBump,
-    bumpScale: 0.1,
+    normalMap: pbr.bark.normal,
+    normalScale: new THREE.Vector2(1.2, 1.2),
+    roughnessMap: pbr.bark.roughness,
+    aoMap: pbr.bark.ao,
+    aoMapIntensity: 0.65,
     roughness: 0.94,
   });
-  const aerialRootMat = new THREE.MeshStandardMaterial({ color: '#5c4634', roughness: 0.96 });
-  const bambooMat = new THREE.MeshStandardMaterial({ color: '#698f3a', roughness: 0.66 });
+  const aerialRootMat = new THREE.MeshStandardMaterial({ color: '#5c4634', normalMap: pbr.bark.normal, roughness: 0.96 });
+  const bambooMat = new THREE.MeshStandardMaterial({ color: '#698f3a', roughness: 0.56, normalMap: pbr.plaster.normal });
   const bambooNodeMat = new THREE.MeshStandardMaterial({ color: '#425b21', roughness: 0.82 });
 
   const leafCardMat = new THREE.MeshStandardMaterial({
     map: tex.leafClusterMap,
     alphaTest: 0.38,
     side: THREE.DoubleSide,
-    roughness: 0.84,
+    roughness: 0.82,
     metalness: 0.0,
   });
   applyWindSway(leafCardMat, 'wind-leaf-v1', 0.095, 'canopy');
+  applySubsurfaceScattering(leafCardMat, 'leaf', 0xc8eb4f, 0.55, sssSunDirUniform);
 
   const palmFrondMat = new THREE.MeshStandardMaterial({
     map: tex.palmFrondMap,
     alphaTest: 0.34,
     side: THREE.DoubleSide,
-    roughness: 0.8,
+    roughness: 0.78,
   });
   applyWindSway(palmFrondMat, 'wind-palm-v1', 0.18, 'frond');
+  applySubsurfaceScattering(palmFrondMat, 'palm', 0xcbe846, 0.52, sssSunDirUniform);
 
   const bambooLeafMat = new THREE.MeshStandardMaterial({
     map: tex.bambooLeafMap,
     alphaTest: 0.34,
     side: THREE.DoubleSide,
-    roughness: 0.82,
+    roughness: 0.8,
   });
   applyWindSway(bambooLeafMat, 'wind-bamboo-v1', 0.14, 'canopy');
+  applySubsurfaceScattering(bambooLeafMat, 'bamboo', 0xd6f065, 0.56, sssSunDirUniform);
 
   // Collect transforms into GPU-batched InstancedMesh arrays (cuts ~2,400 draw calls down to 12!)
   type MatEntry = { mat: THREE.Matrix4; col?: number };
@@ -973,6 +1100,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     metalness: 0.0,
   });
   applyWindSway(grassTuftMat, 'wind-grass-v2', 0.055, 'grass');
+  applySubsurfaceScattering(grassTuftMat, 'grass', 0xd8f45a, 0.45, sssSunDirUniform);
 
   const maxGrass = 3000;
   const grassInst = new THREE.InstancedMesh(grassTuftGeo, grassTuftMat, maxGrass);
@@ -988,6 +1116,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     roughness: 0.88,
   });
   applyWindSway(shrubMat, 'wind-shrub-v1', 0.055, 'grass');
+  applySubsurfaceScattering(shrubMat, 'shrub', 0xc9eb52, 0.42, sssSunDirUniform);
   const maxShrubs = 220;
   const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubMat, maxShrubs);
   shrubInst.receiveShadow = true;
@@ -1348,6 +1477,9 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     root,
     waterUniforms,
     foliageUniforms,
+    sssSunDirUniform,
+    volFogUniforms,
+    pokharReflector,
     windowGlowMat,
     bulbGlowMat,
     groundMat,
@@ -1417,19 +1549,27 @@ function buildHouseMesh(h: HouseDef, ctx: HouseBuildCtx): THREE.Group {
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(h.w + 0.36, 0.32, h.d + 0.36), ctx.concreteMat);
   plinth.position.y = 0.16;
   plinth.receiveShadow = true;
-  g.add(plinth);
+  const plinthCap = new THREE.Mesh(new THREE.BoxGeometry(h.w + 0.46, 0.06, h.d + 0.46), ctx.concreteMat);
+  plinthCap.position.y = 0.33;
+  g.add(plinth, plinthCap);
 
-  // Subtle front entry steps on plinth
-  const step1 = new THREE.Mesh(new THREE.BoxGeometry(h.style === 'dukan_front' ? 2.8 : 1.55, 0.16, 0.45), ctx.concreteMat);
+  // Detailed front entry step with beveled nosing lip on plinth
+  const stepW = h.style === 'dukan_front' ? 2.8 : 1.55;
+  const step1 = new THREE.Mesh(new THREE.BoxGeometry(stepW, 0.16, 0.45), ctx.concreteMat);
   step1.position.set(0, 0.08, h.d / 2 + 0.34);
   step1.receiveShadow = true;
-  g.add(step1);
+  const stepLip = new THREE.Mesh(new THREE.BoxGeometry(stepW + 0.08, 0.04, 0.1), ctx.concreteMat);
+  stepLip.position.set(0, 0.16, h.d / 2 + 0.54);
+  g.add(step1, stepLip);
 
   const body = new THREE.Mesh(new THREE.BoxGeometry(h.w, groundH, h.d), wallMat);
   body.position.y = 0.25 + groundH / 2;
   body.castShadow = true;
   body.receiveShadow = true;
-  g.add(body);
+  // Architectural roofline cornice molding collar
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(h.w + 0.26, 0.16, h.d + 0.26), ctx.concreteMat);
+  cornice.position.y = 0.25 + groundH - 0.06;
+  g.add(body, cornice);
 
   // Painted Bihar lower plinth dado band (protects walls from monsoon splash!)
   const dado = new THREE.Mesh(new THREE.BoxGeometry(h.w + 0.04, 0.54, h.d + 0.04), h.style === 'brick_khaprail' ? ctx.concreteMat : trimMat);

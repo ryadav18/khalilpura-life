@@ -418,6 +418,7 @@ export interface SaveData {
   autoWeather: boolean;
   muted: boolean;
   settings?: GameSettings;
+  v9?: import('./v9Progression').V9SaveProgress;
 }
 
 export interface DistressEvent {
@@ -538,7 +539,28 @@ export interface HudSnapshot {
   isSwimming?: boolean;
   sprintLocked?: boolean;
   trafficDots?: Array<{ x: number; z: number }>;
+  collectibleDots?: Array<{ x: number; z: number }>;
+  v9?: import('./v9Progression').V9SaveProgress;
+  activeRace?: {
+    id: string;
+    kind: 'race' | 'delivery';
+    title: string;
+    cpIdx: number;
+    cpTotal: number;
+    cpLabel: string;
+    timeLeft: number;
+  } | null;
+  activeEncounter?: import('./v9Progression').RandomEncounter | null;
+  photoMode?: boolean;
+  photoFilter?: 'none' | 'warm' | 'vintage' | 'vivid' | 'noir';
+  coolModeSuggested?: boolean;
+  drsScale?: number;
+  torchOn?: boolean;
+  cricket?: import('./miniGames').CricketShotState;
+  fishing?: import('./miniGames').FishingState;
+  akhara?: import('./miniGames').AkharaState;
+  hasSave?: boolean;
   settings: GameSettings;
-  shopMode: 'chai' | 'kirana' | 'dukan_manage' | 'farm_seed' | 'life_panel' | 'map' | 'mausam' | 'missions' | 'settings' | 'inventory' | 'wardrobe' | 'events' | 'garage' | 'petrol' | null;
+  shopMode: 'chai' | 'kirana' | 'dukan_manage' | 'farm_seed' | 'life_panel' | 'map' | 'mausam' | 'missions' | 'settings' | 'inventory' | 'wardrobe' | 'events' | 'garage' | 'petrol' | 'hub' | null;
   plots: FarmPlotDef[];
 }

@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { applySubsurfaceScattering, getGlobalPBR } from './pbrTextures';
 import type { LifeStage } from './types';
+
+export const PLAYER_SSS_SUN_DIR: THREE.IUniform<THREE.Vector3> = { value: new THREE.Vector3(0.5, 0.7, 0.35).normalize() };
 
 export type PlayerAnimName =
   | 'Idle'
@@ -155,7 +158,7 @@ function disposeObjectTree(root: THREE.Object3D): void {
     const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
     for (const mat of mats) {
       const std = mat as THREE.MeshStandardMaterial;
-      for (const tex of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap, std.emissiveMap, std.alphaMap, std.bumpMap]) {
+      for (const tex of [std.map, std.emissiveMap, std.alphaMap, std.bumpMap]) {
         if (tex && !disposedTex.has(tex)) {
           disposedTex.add(tex);
           tex.dispose();
@@ -194,6 +197,7 @@ export function loadPlayerGLB(stage: LifeStage, maxAnisotropy = 4): Promise<Play
           shadowBlob.position.y = 0.018;
           root.add(shadowBlob);
 
+          const pbr = getGlobalPBR();
           const bones = new Map<string, THREE.Object3D>();
           model.traverse((node) => {
             if (node.name) bones.set(node.name, node);
@@ -212,6 +216,30 @@ export function loadPlayerGLB(stage: LifeStage, maxAnisotropy = 4): Promise<Play
                   std.map.anisotropy = aniso;
                   std.map.needsUpdate = true;
                 }
+                const mn = (std.name || '').toLowerCase();
+                if (mn.includes('skin') || mn.includes('face') || mn.includes('head') || mn.includes('hand')) {
+                  std.normalMap = pbr.skin.normal;
+                  std.normalScale = new THREE.Vector2(0.35, 0.35);
+                  std.roughnessMap = pbr.skin.roughness;
+                  std.aoMap = pbr.skin.ao;
+                  std.aoMapIntensity = 0.38;
+                  std.roughness = 0.56;
+                  std.envMapIntensity = 0.72;
+                  applySubsurfaceScattering(std, 'player-skin', 0xe86b4a, 0.38, PLAYER_SSS_SUN_DIR);
+                } else if (mn.includes('metal') || mn.includes('steel') || mn.includes('kada')) {
+                  std.normalMap = pbr.metalBrushed.normal;
+                  std.roughness = 0.22;
+                  std.metalness = 0.92;
+                  std.envMapIntensity = 1.45;
+                } else if (!mn.includes('hair') && !mn.includes('eye')) {
+                  std.normalMap = pbr.fabric.normal;
+                  std.normalScale = new THREE.Vector2(0.45, 0.45);
+                  std.roughnessMap = pbr.fabric.roughness;
+                  std.aoMap = pbr.fabric.ao;
+                  std.aoMapIntensity = 0.42;
+                  std.roughness = 0.88;
+                }
+                std.needsUpdate = true;
               }
             }
           });

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { getGlobalPBR } from './pbrTextures';
 import type { VehicleKind } from './types';
 
 export interface VehicleVisualHandle {
@@ -145,6 +146,7 @@ export class VehicleModelLoader {
     const ownedMats: THREE.Material[] = [];
     const ownedTex: THREE.Texture[] = [];
 
+    const pbr = getGlobalPBR();
     const paintCloneCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
     const lightCloneCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
 
@@ -155,12 +157,25 @@ export class VehicleModelLoader {
         mesh.receiveShadow = true;
         const swapMat = (m: THREE.Material): THREE.Material => {
           if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+          const mn = (m.name || '').toLowerCase();
           if (m.name === 'mat_paint') {
             let cm = paintCloneCache.get(m);
             if (!cm) {
-              cm = m.clone();
-              cm.color.setHex(paintColor);
-              cm.needsUpdate = true;
+              // True clearcoat automotive lacquer with micro orange-peel normalMap & HDRI sky reflections!
+              cm = new THREE.MeshPhysicalMaterial({
+                name: 'mat_paint',
+                color: paintColor,
+                map: m.map ?? undefined,
+                normalMap: pbr.carPaint.normal,
+                normalScale: new THREE.Vector2(0.18, 0.18),
+                roughnessMap: pbr.carPaint.roughness,
+                roughness: 0.22,
+                metalness: kind === 'cycle' ? 0.55 : 0.42,
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.08,
+                envMapIntensity: 1.65,
+              });
+              if (!m.map) delete (cm as { map?: THREE.Texture | null }).map;
               paintCloneCache.set(m, cm);
               paintMats.push(cm);
               ownedMats.push(cm);
@@ -171,12 +186,39 @@ export class VehicleModelLoader {
             let cm = lightCloneCache.get(m);
             if (!cm) {
               cm = m.clone();
+              // HDR emissive intensity drives real selective UnrealBloomPass!
+              cm.emissive.set(m.name === 'mat_headlight' ? '#fff4cf' : '#ff2e1f');
+              cm.emissiveIntensity = m.name === 'mat_headlight' ? 0.45 : 0.35;
+              cm.roughness = 0.12;
+              cm.envMapIntensity = 1.5;
               lightCloneCache.set(m, cm);
               ownedMats.push(cm);
               if (m.name === 'mat_headlight') headlightMats.push(cm);
               else taillightMats.push(cm);
             }
             return cm;
+          }
+          if (mn.includes('rubber') || mn.includes('tire') || mn.includes('tyre')) {
+            m.normalMap = pbr.rubber.normal;
+            m.normalScale = new THREE.Vector2(0.95, 0.95);
+            m.roughnessMap = pbr.rubber.roughness;
+            m.aoMap = pbr.rubber.ao;
+            m.aoMapIntensity = 0.55;
+            m.roughness = 0.92;
+            m.needsUpdate = true;
+          } else if (mn.includes('chrome') || mn.includes('metal') || mn.includes('rim') || mn.includes('exhaust')) {
+            m.normalMap = pbr.metalBrushed.normal;
+            m.normalScale = new THREE.Vector2(0.35, 0.35);
+            m.roughnessMap = pbr.metalBrushed.roughness;
+            m.roughness = 0.16;
+            m.metalness = 0.95;
+            m.envMapIntensity = 1.85;
+            m.needsUpdate = true;
+          } else if (mn.includes('glass') || mn.includes('wind')) {
+            m.roughness = 0.06;
+            m.metalness = 0.18;
+            m.envMapIntensity = 2.0;
+            m.needsUpdate = true;
           }
           return m;
         };
@@ -285,18 +327,18 @@ export class VehicleModelLoader {
           (glowMesh.material as THREE.MeshBasicMaterial).opacity = (isHigh ? 0.42 : 0.26) * dayFade;
         }
         for (const hm of headlightMats) {
-          hm.emissiveIntensity = beamOn ? (isHigh ? 2.4 : 1.5) : 0.3;
+          hm.emissiveIntensity = beamOn ? (isHigh ? 3.2 : 2.1) : 0.08;
         }
         for (const tm of taillightMats) {
           if (braking) {
             tm.emissive.setHex(0xef4444);
-            tm.emissiveIntensity = 2.6;
+            tm.emissiveIntensity = 3.4;
           } else if (reversing) {
             tm.emissive.setHex(0xfde68a);
-            tm.emissiveIntensity = 1.7;
+            tm.emissiveIntensity = 2.2;
           } else {
             tm.emissive.setHex(0x991b1b);
-            tm.emissiveIntensity = beamOn ? 0.95 : 0.38;
+            tm.emissiveIntensity = isDarkOrStorm || beamOn ? 1.4 : 0.25;
           }
         }
       },

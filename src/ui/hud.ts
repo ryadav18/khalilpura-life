@@ -16,6 +16,15 @@ import type { GameEngine } from '../game/gameEngine';
 import { STORY_MISSIONS } from '../game/missions';
 import { VILLAGE_EVENT_CATALOG } from '../game/villageEvents';
 import {
+  BADGE_CATALOG,
+  EMPIRE_CATALOG,
+  FISH_PRICES,
+  getTodayKey,
+  LOGIN_STREAK_REWARDS,
+  ROUTE_CONTRACTS,
+  SKILL_CATALOG,
+} from '../game/v9Progression';
+import {
   BUTTON_LABELS,
   COLOR_PRESETS,
   FPS_PRESETS,
@@ -80,6 +89,19 @@ export class VillageHUD {
   private mapPanZ = 0;
   private mapDrag: { x: number; y: number; panX: number; panZ: number } | null = null;
   private mapPinchDist: number | null = null;
+  private hubTab: 'cricket' | 'fishing' | 'races' | 'empire' | 'skills' | 'yaadein' = 'cricket';
+  private radialOpen = false;
+  private lastTouchTs = performance.now();
+  private lastCanvasFilter = 'none';
+  // DOM selector cache (eliminates repeated querySelector overhead at high FPS!)
+  private elCache: Record<string, HTMLElement | null> = {};
+
+  private $el(sel: string): HTMLElement | null {
+    if (sel in this.elCache) return this.elCache[sel];
+    const found = this.root.querySelector(sel) as HTMLElement | null;
+    if (found) this.elCache[sel] = found;
+    return found;
+  }
 
   constructor(root: HTMLElement, engine: GameEngine) {
     this.root = root;
@@ -93,27 +115,31 @@ export class VillageHUD {
       <div id="title-screen" class="title-screen">
         <div class="title-bg" style="background-image:url('./splash.jpg')"></div>
         <div class="title-scrim"></div>
-        <div class="title-card">
-          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v8.0.0</div>
+        <div class="title-card v9-title-card">
+          <div class="title-logo-wrap">
+            <img src="./icon.png" alt="Khalilpura Zindagi Emblem" class="title-logo-img" />
+          </div>
+          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v9.0.0</div>
           <h1>Khalilpura: <span>Zindagi</span></h1>
           <p class="title-sub">
-            Realistic Bihar Village Simulator — <b>Realistic Wind-Swaying Grass & Trees</b>, <b>640m Village</b>, <b>6 Vehicles & Traffic</b>, <b>Up to 144 FPS</b> & <b>Full HUD Editor!</b>
+            Realistic Bihar Open-World — <b>Cricket &amp; Fishing</b>, <b>Races &amp; Empire</b>, <b>Wet Rain &amp; God-Rays</b>, <b>Auto-Rotate</b> &amp; <b>Smooth 144Hz!</b>
           </p>
           <div class="title-name-row">
             <label for="player-name-input">Aapka Naam</label>
             <input id="player-name-input" type="text" maxlength="20" value="Raju Yadav" placeholder="Apna naam likho..." />
           </div>
           <div class="title-actions">
-            <button id="btn-continue" class="btn-primary" style="display:none">Jari Rakhein (Resume)</button>
+            <button id="btn-continue" class="btn-primary btn-gold-glow" style="display:none">Jari Rakhein (Resume)</button>
             <button id="btn-new-life" class="btn-primary">Nayi Zindagi Shuru</button>
           </div>
+          <div class="title-load-bar"><i class="title-load-fill"></i></div>
           <div class="title-chips">
-            <span>640m Open World</span>
-            <span>Ultra Extreme • 120 FPS</span>
-            <span>5 Color Modes</span>
-            <span>Custom Buttons</span>
-            <span>Drive Panel + Boost</span>
-            <span>Rescue Events</span>
+            <span>640m Village</span>
+            <span>Cricket &amp; Fishing</span>
+            <span>Races &amp; Skills</span>
+            <span>Photo Mode</span>
+            <span>Auto-Rotate</span>
+            <span>DRS 144Hz Smooth</span>
           </div>
         </div>
       </div>
@@ -121,6 +147,10 @@ export class VillageHUD {
       <div id="game-hud" class="game-hud" style="display:none">
         <!-- Multi-touch camera look layer -->
         <div id="cam-zone" class="cam-zone"></div>
+
+        <!-- Zero-cost Weather Screen-Edge FX & Underwater Swimming Tint -->
+        <div id="weather-edge-fx" class="weather-edge-fx"></div>
+        <div id="underwater-tint" class="underwater-tint"></div>
 
         <!-- Red damage vignette & Boost speed-lines -->
         <div id="damage-vignette" class="damage-vignette"></div>
@@ -167,14 +197,31 @@ export class VillageHUD {
           </button>
         </div>
 
-        <!-- Top Center: Clock, Weather, Speedo, Boss Bar & Distress Rescue Alert (each individually adjustable!) -->
+        <!-- Top Center: Compass Bar, Clock, Weather, Race/Encounter/Cool Mode Guards -->
         <div class="hud-tc">
+          <div id="compass-bar" class="compass-bar">
+            <span id="compass-dir">N</span>
+            <span class="compass-sep">•</span>
+            <span id="compass-wp">Khalilpura</span>
+          </div>
           <div class="clock-pill cust-btn" data-ctrl="clock" id="btn-open-mausam" role="button" aria-label="Time and weather">
             <span id="hud-w-icon" class="mini-icon">${ICONS.sun}</span>
             <span id="hud-clock">Day 1 • 7:30 AM • Subah</span>
             <span id="hud-weather-tag" class="w-tag">Sunny</span>
           </div>
           <div id="hud-speedo" class="speedo-pill cust-btn" data-ctrl="speedo" style="display:none">0 km/h</div>
+          <div id="race-pill" class="race-pill" style="display:none">
+            <span id="race-pill-txt">Race</span>
+            <button type="button" id="btn-race-cancel" aria-label="Cancel race">✕</button>
+          </div>
+          <div id="enc-pill" class="enc-pill" style="display:none" role="button">
+            <span id="enc-pill-txt">Event!</span>
+          </div>
+          <div id="cool-pill" class="cool-pill" style="display:none">
+            <span>Phone warm? Smooth</span>
+            <button type="button" id="btn-cool-on">On</button>
+            <button type="button" id="btn-cool-x">✕</button>
+          </div>
           <div id="hud-distress-pill" class="distress-pill cust-btn" data-ctrl="distress" style="display:none" role="button">
             <span class="mini-icon">${ICONS.alert}</span>
             <span id="distress-text">BACHAO!</span>
@@ -189,12 +236,35 @@ export class VillageHUD {
           </div>
         </div>
 
+        <!-- Photo Mode Bottom Bar -->
+        <div id="photo-bar" class="photo-bar" style="display:none">
+          <div class="photo-filters">
+            <button type="button" class="photo-chip" data-pf="none">Normal</button>
+            <button type="button" class="photo-chip" data-pf="warm">Golden</button>
+            <button type="button" class="photo-chip" data-pf="vintage">Vintage</button>
+            <button type="button" class="photo-chip" data-pf="vivid">Vivid</button>
+            <button type="button" class="photo-chip" data-pf="noir">B&amp;W</button>
+          </div>
+          <button type="button" class="btn-primary photo-exit" id="btn-photo-exit">Exit Photo</button>
+        </div>
+
+        <!-- Floating Quick Action Radial Wheel -->
+        <div id="radial-menu" class="radial-menu" style="display:none">
+          <button type="button" class="radial-item" data-rad="hub"><b>★</b><span>Hub</span></button>
+          <button type="button" class="radial-item" data-rad="photo"><b>◉</b><span>Photo</span></button>
+          <button type="button" class="radial-item" data-rad="torch"><b>☼</b><span>Torch</span></button>
+          <button type="button" class="radial-item" data-rad="namaste"><b>✦</b><span>Pranam</span></button>
+          <button type="button" class="radial-item" data-rad="dance"><b>♪</b><span>Naach</span></button>
+          <button type="button" class="radial-item" data-rad="chai"><b>♨</b><span>Chai ₹10</span></button>
+        </div>
+
         <!-- Toast pinned safely at bottom-center -->
         <div id="hud-toast" class="hud-toast" style="display:none"></div>
 
-        <!-- Top Right: Audio/Voice/Settings/Life/Pause + Minimap + Live Preset Badge (each individually adjustable!) -->
+        <!-- Top Right: Radial/Hub + Audio/Voice/Settings/Life/Pause + Minimap + Live Preset Badge -->
         <div class="hud-tr">
           <div class="tr-btns">
+            <button id="btn-radial" class="icon-btn accent-hub" title="Hub, Cricket, Fishing, Photo & Emotes">★</button>
             <button id="btn-speech" class="icon-btn cust-btn" data-ctrl="btn_speech" title="Voice Dialogue ON/OFF">${ICONS.mic}</button>
             <button id="btn-mute" class="icon-btn cust-btn" data-ctrl="btn_mute" title="Audio Mute">${ICONS.volume}</button>
             <button id="btn-settings" class="icon-btn accent-gear cust-btn" data-ctrl="btn_settings" title="Graphics, FPS, Color & Buttons">${ICONS.gear}</button>
@@ -359,6 +429,47 @@ export class VillageHUD {
     };
     bindMiniZoom('#btn-minimap-zin', 1.3);
     bindMiniZoom('#btn-minimap-zout', 1 / 1.3);
+
+    // v9 Radial Quick Wheel, Hub, Photo Mode, Cool Guard & Idle Auto-Fade Wake
+    const wakeHud = () => {
+      this.lastTouchTs = performance.now();
+      this.$el('#game-hud')?.classList.remove('hud-idle');
+    };
+    window.addEventListener('pointerdown', wakeHud, { passive: true });
+    window.addEventListener('keydown', wakeHud, { passive: true });
+
+    this.$el('#btn-radial')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.radialOpen = !this.radialOpen;
+      const rm = this.$el('#radial-menu');
+      if (rm) rm.style.display = this.radialOpen ? 'grid' : 'none';
+    });
+    this.root.querySelectorAll('[data-rad]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const act = el.getAttribute('data-rad');
+        this.radialOpen = false;
+        const rm = this.$el('#radial-menu');
+        if (rm) rm.style.display = 'none';
+        if (act === 'hub') this.engine.setShopMode('hub');
+        else if (act === 'photo') this.engine.togglePhotoMode();
+        else if (act === 'torch') this.engine.toggleTorch();
+        else if (act === 'namaste' || act === 'dance' || act === 'chai') this.engine.triggerQuickEmote(act);
+      });
+    });
+    this.$el('#btn-race-cancel')?.addEventListener('click', () => this.engine.cancelRouteContract());
+    this.$el('#enc-pill')?.addEventListener('click', () => {
+      const enc = this.lastSnap?.activeEncounter;
+      if (enc) this.engine.setWaypoint(enc.x, enc.z, enc.title);
+    });
+    this.$el('#btn-cool-on')?.addEventListener('click', () => this.engine.applyCoolSmoothMode());
+    this.$el('#btn-cool-x')?.addEventListener('click', () => this.engine.dismissCoolModePrompt());
+    this.$el('#btn-photo-exit')?.addEventListener('click', () => this.engine.togglePhotoMode());
+    this.root.querySelectorAll('[data-pf]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const f = el.getAttribute('data-pf') as 'none' | 'warm' | 'vintage' | 'vivid' | 'noir';
+        this.engine.setPhotoFilter(f);
+      });
+    });
     this.root.querySelector('#btn-mission-pill')!.addEventListener('click', () => this.engine.setShopMode('missions'));
     this.root.querySelector('#btn-clear-wp')!.addEventListener('click', () => this.engine.clearWaypoint());
     this.root.querySelector('#btn-heal')!.addEventListener('click', () => this.engine.quickHeal());
@@ -946,7 +1057,105 @@ export class VillageHUD {
     this.root.querySelector('#btn-speech')!.classList.toggle('active-chip', snap.speechEnabled);
     const gLbl = GRAPHICS_PRESETS[snap.settings.graphicsMode].label;
     const fpsCap = FPS_PRESETS[snap.settings.fpsMode].cap;
-    (this.root.querySelector('#hud-fps') as HTMLElement).textContent = `${gLbl} • ${snap.fps}/${fpsCap} FPS`;
+    const drsPct = Math.round((snap.drsScale ?? 1) * 100);
+    const fpsEl = this.$el('#hud-fps');
+    if (fpsEl) fpsEl.textContent = `${gLbl} • ${snap.fps}/${fpsCap} FPS${drsPct < 98 ? ` • DRS ${drsPct}%` : ''}`;
+
+    // v9 Top Compass Bar (heading + active waypoint distance!)
+    const deg = (((-snap.playerYaw + Math.PI) * 180) / Math.PI + 360) % 360;
+    const cardinals = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const cDir = cardinals[Math.round(deg / 45) % 8];
+    const cdEl = this.$el('#compass-dir');
+    if (cdEl) cdEl.textContent = `${cDir} ${Math.round(deg)}°`;
+    const cwEl = this.$el('#compass-wp');
+    if (cwEl) {
+      if (snap.waypoint) {
+        const wd = Math.round(Math.hypot(snap.waypoint.x - snap.playerX, snap.waypoint.z - snap.playerZ));
+        cwEl.textContent = `${snap.waypoint.label} • ${wd}m`;
+      } else {
+        cwEl.textContent = snap.currentArea;
+      }
+    }
+
+    // Weather Screen-Edge FX & Underwater Swimming Tint (zero WebGL cost!)
+    const wfx = this.$el('#weather-edge-fx');
+    if (wfx) {
+      wfx.classList.toggle('rain-on', snap.weather === 'barish' && !snap.inInterior);
+      wfx.classList.toggle('wind-on', snap.weather === 'aandhi' && !snap.inInterior);
+    }
+    const uwt = this.$el('#underwater-tint');
+    if (uwt) uwt.classList.toggle('on', !!snap.isSwimming);
+
+    // Photo Mode UI hide + filter toggle (ONLY applied in Photo Mode!)
+    const gameHud = this.$el('#game-hud');
+    const photoOn = !!snap.photoMode;
+    gameHud?.classList.toggle('photo-active', photoOn);
+    const pBar = this.$el('#photo-bar');
+    if (pBar) pBar.style.display = photoOn ? 'flex' : 'none';
+    const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
+    if (canvas) {
+      const f = photoOn ? (snap.photoFilter ?? 'none') : 'none';
+      if (f !== this.lastCanvasFilter) {
+        this.lastCanvasFilter = f;
+        canvas.style.filter =
+          f === 'warm'
+            ? 'sepia(0.28) saturate(1.28) brightness(1.04)'
+            : f === 'vintage'
+              ? 'sepia(0.55) contrast(0.95) brightness(0.96)'
+              : f === 'vivid'
+                ? 'saturate(1.42) contrast(1.08)'
+                : f === 'noir'
+                  ? 'grayscale(1) contrast(1.18)'
+                  : 'none';
+      }
+    }
+
+    // Active Race / Delivery Pill
+    const rPill = this.$el('#race-pill');
+    if (rPill) {
+      if (snap.activeRace) {
+        rPill.style.display = 'inline-flex';
+        const rTxt = this.$el('#race-pill-txt');
+        if (rTxt) {
+          rTxt.textContent = `${snap.activeRace.title} • CP ${snap.activeRace.cpIdx + 1}/${snap.activeRace.cpTotal} • ${Math.max(0, Math.ceil(snap.activeRace.timeLeft))}s`;
+        }
+      } else {
+        rPill.style.display = 'none';
+      }
+    }
+
+    // Random Village Encounter Pill
+    const ePill = this.$el('#enc-pill');
+    if (ePill) {
+      if (snap.activeEncounter) {
+        ePill.style.display = 'inline-flex';
+        const eTxt = this.$el('#enc-pill-txt');
+        if (eTxt) eTxt.textContent = `${snap.activeEncounter.title} (+₹${snap.activeEncounter.rewardRs})`;
+      } else {
+        ePill.style.display = 'none';
+      }
+    }
+
+    // Thermal Cool Smooth Mode suggestion pill
+    const cPill = this.$el('#cool-pill');
+    if (cPill) cPill.style.display = snap.coolModeSuggested ? 'inline-flex' : 'none';
+
+    // Gentle auto-fade when player idles >5.5s (never fades during modal/edit/photo!)
+    if (!this.editingLayout && !snap.shopMode && !snap.paused && !photoOn && !this.radialOpen) {
+      if (performance.now() - this.lastTouchTs > 5500) {
+        gameHud?.classList.add('hud-idle');
+      }
+    } else {
+      gameHud?.classList.remove('hud-idle');
+    }
+
+    // Live oscillating Cricket & Fishing timing needles (zero modal re-render!)
+    if (snap.shopMode === 'hub') {
+      const cn = this.root.querySelector('#cricket-needle') as HTMLElement | null;
+      if (cn && snap.cricket) cn.style.left = `${snap.cricket.cursor}%`;
+      const fn = this.root.querySelector('#fish-needle') as HTMLElement | null;
+      if (fn && snap.fishing) fn.style.left = `${snap.fishing.reelCursor}%`;
+    }
 
     // Waypoint
     const wpPill = this.root.querySelector('#hud-waypoint-pill') as HTMLElement;
@@ -1108,7 +1317,8 @@ export class VillageHUD {
     const p5Key = `${this.kiranaTab}_${this.missionTab}_${snap.inTemplateInterior ? 1 : 0}_${snap.karma}_${Math.round(snap.stats.happiness)}_${snap.outfit?.outfitId ?? ''}_${snap.outfit?.hairId ?? ''}_${snap.activeEvent?.id ?? ''}_${snap.inventory.dhaan}_${snap.inventory.gehun}_${snap.inventory.sarson}_${snap.inventory.makka}_${snap.inventory.milk}_${snap.inventory.eggs ?? 0}_${snap.inventory.litti}_${snap.inventory.sattu}_${snap.transactions?.length ?? 0}_${snap.dailyMissions?.map((d) => `${d.progress}${d.completed ? 1 : 0}`).join('') ?? ''}`;
     const vKey = `${snap.activeVehicle?.id ?? ''}_${snap.garageVehicles?.map((v) => `${v.owned ? 1 : 0}:${v.color}:${v.fuel}:${v.condition}:${v.upgrades.engine}${v.upgrades.brakes}${v.upgrades.tank}${v.upgrades.body}`).join('|') ?? ''}`;
     const sKey = `${snap.settings.graphicsMode}_${snap.settings.fpsMode}_${snap.settings.colorMode}_${snap.settings.shadowQuality ?? ''}_${snap.settings.effectsQuality ?? ''}_${snap.settings.season ?? ''}_${Math.round((snap.settings.musicVolume ?? 0.35) * 100)}_${Math.round((snap.settings.ambienceVolume ?? 0.75) * 100)}_${Math.round((snap.settings.sfxVolume ?? 0.85) * 100)}_${snap.muted ? 1 : 0}_${snap.settings.driveMode}_${snap.settings.steerSensitivity}_${snap.settings.cameraSensitivity}_${snap.settings.joySensitivity ?? 1.0}_${snap.settings.camDistance ?? 4.6}_${snap.settings.headlightMode}_${this.settingsTab}`;
-    const modalKey = `${snap.paused}_${snap.shopMode}_${snap.rupees}_${snap.dukanStock}_${snap.dukanOpen}_${snap.married}_${snap.childrenCount}_${snap.houseLevel}_${snap.weather}_${snap.timeSpeed}_${snap.autoWeather}_${snap.timePhase}_${snap.missionsDone}_${snap.level}_${sKey}_${p5Key}_${vKey}`;
+    const v9Key = `${this.hubTab}_${snap.cricket?.active ? 1 : 0}:${snap.cricket?.ballsLeft ?? 0}:${snap.cricket?.runs ?? 0}:${snap.cricket?.finished ? 1 : 0}_${snap.fishing?.phase ?? ''}:${snap.v9?.fishCaught ?? 0}:${snap.v9?.hasFishingRod ? 1 : 0}_${snap.akhara?.active ? 1 : 0}:${snap.akhara?.playerHp ?? 0}:${snap.akhara?.oppHp ?? 0}_${snap.v9?.collectedIds.length ?? 0}_${snap.v9?.unlockedBadges.length ?? 0}_${snap.v9?.empire.length ?? 0}_${snap.v9?.loginStreak ?? 0}_${Object.values(snap.v9?.skills || {}).join('')}`;
+    const modalKey = `${snap.paused}_${snap.shopMode}_${snap.rupees}_${snap.dukanStock}_${snap.dukanOpen}_${snap.married}_${snap.childrenCount}_${snap.houseLevel}_${snap.weather}_${snap.timeSpeed}_${snap.autoWeather}_${snap.timePhase}_${snap.missionsDone}_${snap.level}_${sKey}_${p5Key}_${vKey}_${v9Key}`;
     if (modalKey !== this.lastModalKey) {
       this.lastModalKey = modalKey;
       this.renderModal(snap);
@@ -1949,6 +2159,179 @@ export class VillageHUD {
       card.querySelector('#pet-repair')?.addEventListener('click', () => cur && this.engine.repairVehicle(cur.id));
       card.querySelector('#pet-job')?.addEventListener('click', () => this.engine.petrolShiftJob());
       card.querySelector('#pet-garage')?.addEventListener('click', () => this.engine.setShopMode('garage'));
+    } else if (snap.shopMode === 'hub') {
+      const v9 = snap.v9;
+      const cr = snap.cricket;
+      const fs = snap.fishing;
+      const ak = snap.akhara;
+      const todayKey = getTodayKey();
+      const streakClaimed = v9?.lastLoginDate === todayKey;
+      const fi = v9?.fishInventory || { rohu: 0, katla: 0, mangur: 0, golden: 0 };
+      const totalFishVal =
+        fi.rohu * FISH_PRICES.rohu +
+        fi.katla * FISH_PRICES.katla +
+        fi.mangur * FISH_PRICES.mangur +
+        fi.golden * FISH_PRICES.golden;
+
+      let hubBody = '';
+      if (this.hubTab === 'cricket') {
+        hubBody = `
+          <div class="hub-box">
+            <h3>Gali Cricket Over Match (Prize ₹120)</h3>
+            <p class="hint-text">Target: <b>${cr?.target ?? 14}</b> • Runs: <b>${cr?.runs ?? 0}/${cr?.wickets ?? 0}</b> • Balls Left: <b>${cr?.ballsLeft ?? 6}</b></p>
+            <div class="timing-bar">
+              <div class="timing-green"></div>
+              <div class="timing-needle" id="cricket-needle" style="left:${cr?.cursor ?? 50}%"></div>
+            </div>
+            <p class="hint-text" style="margin:6px 0"><b>${cr?.lastOutcome ?? 'Ready?'}</b></p>
+            <div class="veh-actions">
+              ${cr?.active && !cr.finished ? `<button class="btn-primary" id="btn-cr-hit">HIT SHOT!</button>` : `<button class="btn-primary" id="btn-cr-start">Start Match</button>`}
+            </div>
+          </div>
+          <div class="hub-box" style="margin-top:10px">
+            <h3>Akhara 3-Round Championship</h3>
+            <p class="hint-text">${ak?.active ? `Round ${ak.round} vs <b>${ak.oppName}</b> • You ${ak.playerHp} HP vs ${ak.oppHp} HP • Combo <b>${ak.combo}x</b>` : 'Desi Pehalwan se 3-Round muqabla & Trophy jeeto!'}</p>
+            <p class="hint-text" style="margin:4px 0">${ak?.lastOutcome ?? ''}</p>
+            <div class="veh-actions">
+              ${
+                ak?.active && !ak.finished
+                  ? `<button class="mini-btn" id="ak-mukka">Mukka</button>
+                     <button class="mini-btn" id="ak-danda">Lathi</button>
+                     <button class="mini-btn" id="ak-block">Block</button>
+                     <button class="mini-btn go" id="ak-fin">Finisher (3x)</button>`
+                  : `<button class="mini-btn go" id="ak-start-1">R1 (₹140)</button>
+                     <button class="mini-btn go" id="ak-start-2">R2 (₹190)</button>
+                     <button class="mini-btn go" id="ak-start-3">R3 (₹240)</button>`
+              }
+            </div>
+          </div>`;
+      } else if (this.hubTab === 'fishing') {
+        hubBody = `
+          <div class="hub-box">
+            <h3>Pokhar Machhli Shikar</h3>
+            <p class="hint-text">Caught: <b>${v9?.fishCaught ?? 0}</b> • Bag Value: <b>₹${totalFishVal}</b> (Rohu:${fi.rohu} Katla:${fi.katla} Mangur:${fi.mangur} Golden:${fi.golden})</p>
+            ${
+              fs?.phase === 'bite'
+                ? `<div class="timing-bar"><div class="timing-green wide"></div><div class="timing-needle" id="fish-needle" style="left:${fs.reelCursor}%"></div></div>`
+                : ''
+            }
+            <p class="hint-text" style="margin:6px 0"><b>${fs?.lastMsg ?? 'Pokhar par bansi daalo!'}</b></p>
+            <div class="veh-actions">
+              ${!v9?.hasFishingRod ? `<button class="btn-primary" id="btn-fish-rod">Buy Bansi (₹95)</button>` : fs?.phase === 'bite' ? `<button class="btn-primary" id="btn-fish-reel">KHEENCHO!</button>` : `<button class="btn-primary" id="btn-fish-cast">Cast Line</button>`}
+              <button class="btn-secondary" id="btn-fish-sell">Sell All (₹${totalFishVal})</button>
+            </div>
+          </div>`;
+      } else if (this.hubTab === 'races') {
+        hubBody = `
+          <div class="modal-list">
+            ${ROUTE_CONTRACTS.map(
+              (rc) => `<div class="shop-row">
+                <div>
+                  <strong>${rc.kind === 'race' ? 'RACE' : 'DELIVERY'}: ${rc.title}</strong>
+                  <span>${rc.desc} • ${rc.timeLimitSec}s • Reward ₹${rc.rewardRs}+</span>
+                </div>
+                <button class="mini-btn go" data-race="${rc.id}">Start</button>
+              </div>`,
+            ).join('')}
+          </div>`;
+      } else if (this.hubTab === 'empire') {
+        hubBody = `
+          <div class="modal-list">
+            ${EMPIRE_CATALOG.map((em) => {
+              const owned = !!v9?.empire.includes(em.id);
+              return `<div class="shop-row ${owned ? 'mission-done' : ''}">
+                <div>
+                  <strong>${em.group === 'home' ? 'GHAR' : 'DUKAN'}: ${em.label} ${owned ? '✓' : ''}</strong>
+                  <span>${em.perk}</span>
+                </div>
+                ${owned ? '<span class="mini-tag">OWNED</span>' : `<button class="mini-btn go" data-emp="${em.id}">₹${em.cost}</button>`}
+              </div>`;
+            }).join('')}
+          </div>`;
+      } else if (this.hubTab === 'skills') {
+        hubBody = `
+          <div class="hub-box" style="margin-bottom:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <span><b>7-Day Login Streak:</b> Day ${v9?.loginStreak ?? 0}/7</span>
+              <button class="mini-btn ${streakClaimed ? '' : 'go'}" id="btn-claim-streak">${streakClaimed ? 'Claimed ✓' : `Claim ₹${LOGIN_STREAK_REWARDS[((v9?.loginStreak ?? 0) % 7)].rs}`}</button>
+            </div>
+          </div>
+          <div class="sec-title">Skill Tree (XP Upgrades)</div>
+          <div class="modal-list">
+            ${SKILL_CATALOG.map((sk) => {
+              const lvl = v9?.skills[sk.id] ?? 0;
+              const cost = sk.baseCost + lvl * 55;
+              return `<div class="shop-row">
+                <div><strong>${sk.label} (L${lvl}/${sk.maxLvl})</strong><span>${sk.desc}</span></div>
+                ${lvl >= sk.maxLvl ? '<span class="mini-tag">MAX</span>' : `<button class="mini-btn go" data-sk="${sk.id}">₹${cost}</button>`}
+              </div>`;
+            }).join('')}
+          </div>
+          <div class="sec-title" style="margin-top:10px">Badges (${v9?.unlockedBadges.length ?? 0}/${BADGE_CATALOG.length})</div>
+          <div class="badge-grid">
+            ${BADGE_CATALOG.map((b) => `<div class="badge-chip ${v9?.unlockedBadges.includes(b.id) ? 'on' : ''}"><b>${b.label}</b><span>${b.desc}</span></div>`).join('')}
+          </div>`;
+      } else {
+        hubBody = `
+          <div class="hub-box" style="margin-bottom:10px">
+            <h3>25 Hidden Purani Yaadein</h3>
+            <p class="hint-text">Collected: <b>${v9?.collectedIds.length ?? 0}/25</b> (Gold dots Map par dikhte hain!)</p>
+            <div class="busy-track"><div class="busy-fill" style="width:${Math.round(((v9?.collectedIds.length ?? 0) / 25) * 100)}%"></div></div>
+          </div>
+          <div class="sec-title">Interactive Gaon Utsav &amp; Mela</div>
+          <div class="set-grid">
+            <button class="chip-btn tall" data-fest="chhath"><b>Chhath Puja</b><span>Pokhar arghya &amp; diyas</span></button>
+            <button class="chip-btn tall" data-fest="holi"><b>Holi Gulal</b><span>Colors burst &amp; khushi</span></button>
+            <button class="chip-btn tall" data-fest="diwali"><b>Diwali Patakhe</b><span>Lights &amp; sparks</span></button>
+            <button class="chip-btn tall" data-fest="mela"><b>Gaon Mela</b><span>Balloon shoot (+₹50)</span></button>
+          </div>`;
+      }
+
+      card.innerHTML = `
+        <div class="modal-head"><h2>Khalilpura Hub • ₹${snap.rupees}</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="hub-tabs">
+          <button class="${this.hubTab === 'cricket' ? 'active' : ''}" data-ht="cricket">Cricket</button>
+          <button class="${this.hubTab === 'fishing' ? 'active' : ''}" data-ht="fishing">Fishing</button>
+          <button class="${this.hubTab === 'races' ? 'active' : ''}" data-ht="races">Races</button>
+          <button class="${this.hubTab === 'empire' ? 'active' : ''}" data-ht="empire">Empire</button>
+          <button class="${this.hubTab === 'skills' ? 'active' : ''}" data-ht="skills">Skills</button>
+          <button class="${this.hubTab === 'yaadein' ? 'active' : ''}" data-ht="yaadein">Utsav</button>
+        </div>
+        ${hubBody}
+      `;
+      card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelectorAll('[data-ht]').forEach((el) =>
+        el.addEventListener('click', () => {
+          this.hubTab = el.getAttribute('data-ht') as typeof this.hubTab;
+          this.renderModal(snap);
+        }),
+      );
+      card.querySelector('#btn-cr-start')?.addEventListener('click', () => this.engine.startCricketMatch());
+      card.querySelector('#btn-cr-hit')?.addEventListener('click', () => this.engine.swingCricketBat());
+      card.querySelector('#ak-start-1')?.addEventListener('click', () => this.engine.startAkharaRound(1));
+      card.querySelector('#ak-start-2')?.addEventListener('click', () => this.engine.startAkharaRound(2));
+      card.querySelector('#ak-start-3')?.addEventListener('click', () => this.engine.startAkharaRound(3));
+      card.querySelector('#ak-mukka')?.addEventListener('click', () => this.engine.akharaMove('mukka'));
+      card.querySelector('#ak-danda')?.addEventListener('click', () => this.engine.akharaMove('danda'));
+      card.querySelector('#ak-block')?.addEventListener('click', () => this.engine.akharaMove('block'));
+      card.querySelector('#ak-fin')?.addEventListener('click', () => this.engine.akharaMove('finisher'));
+      card.querySelector('#btn-fish-rod')?.addEventListener('click', () => this.engine.buyFishingRod());
+      card.querySelector('#btn-fish-cast')?.addEventListener('click', () => this.engine.castFishingLine());
+      card.querySelector('#btn-fish-reel')?.addEventListener('click', () => this.engine.reelFishingLine());
+      card.querySelector('#btn-fish-sell')?.addEventListener('click', () => this.engine.sellAllFish());
+      card.querySelectorAll('[data-race]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.startRouteContract(el.getAttribute('data-race')!)),
+      );
+      card.querySelectorAll('[data-emp]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.buyEmpireUpgrade(el.getAttribute('data-emp') as never)),
+      );
+      card.querySelectorAll('[data-sk]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.upgradeSkill(el.getAttribute('data-sk') as never)),
+      );
+      card.querySelector('#btn-claim-streak')?.addEventListener('click', () => this.engine.claimLoginStreak());
+      card.querySelectorAll('[data-fest]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.triggerFestivalAction(el.getAttribute('data-fest') as never)),
+      );
     }
   }
 
@@ -2107,6 +2490,22 @@ export class VillageHUD {
         ctx.lineWidth = 0.8;
         ctx.beginPath();
         ctx.arc(vx, vy, detailed ? 2.9 : 1.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // 8b. Hidden Purani Yaadein Collectibles (gold dots!)
+    if (snap.collectibleDots) {
+      for (const cd of snap.collectibleDots) {
+        const cx = toX(cd.x);
+        const cy = toY(cd.z);
+        if (cx < -6 || cx > size + 6 || cy < -6 || cy > size + 6) continue;
+        ctx.fillStyle = '#fde047';
+        ctx.strokeStyle = '#713f12';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.arc(cx, cy, detailed ? 2.8 : 1.7, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }

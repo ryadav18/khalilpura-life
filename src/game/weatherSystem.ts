@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SCRATCH } from './perfManager';
 import type { WeatherType } from './types';
 
 /**
@@ -27,6 +28,10 @@ export class WeatherSystem {
   private lightningFlash = 0;
   private dayBulbCol = new THREE.Color('#7e735d');
   private warmBulbCol = new THREE.Color('#ffe08a');
+
+  public getLightningFlash(): number {
+    return this.lightningFlash;
+  }
 
   public setRainCap(count: number): void {
     this.activeRainCount = Math.min(this.rainCount, Math.max(100, count));
@@ -234,29 +239,29 @@ export class WeatherSystem {
     const sunAngle = ((timeOfDay - 6) / 24) * Math.PI * 2;
     const sunY = Math.sin(sunAngle);
     const sunX = Math.cos(sunAngle);
-    const sunDir = new THREE.Vector3(sunX, sunY, 0.38).normalize();
+    const sunDir = SCRATCH.v3a.set(sunX, sunY, 0.38).normalize();
 
     const dayFactor = THREE.MathUtils.clamp((sunY + 0.14) / 0.48, 0, 1);
     const sunsetFactor = Math.exp(-Math.pow((sunY - 0.09) / 0.22, 2));
     const nightAmount = 1 - dayFactor;
 
-    // Sky & Fog colors per time phase (rich golden Bihar sunrise/sunset!)
-    let topCol = new THREE.Color('#091328').lerp(new THREE.Color('#276ec2'), dayFactor);
-    let horCol = new THREE.Color('#14213e').lerp(new THREE.Color('#d2e6f7'), dayFactor);
-    horCol.lerp(new THREE.Color('#ff9447'), sunsetFactor * 0.92);
-    topCol.lerp(new THREE.Color('#6a4f86'), sunsetFactor * 0.46);
+    // Zero-GC Sky & Fog colors per time phase (rich golden Bihar sunrise/sunset!)
+    const topCol = SCRATCH.cA.set('#091328').lerp(SCRATCH.cC.set('#276ec2'), dayFactor);
+    const horCol = SCRATCH.cB.set('#14213e').lerp(SCRATCH.cC.set('#d2e6f7'), dayFactor);
+    horCol.lerp(SCRATCH.cC.set('#ff9447'), sunsetFactor * 0.92);
+    topCol.lerp(SCRATCH.cC.set('#6a4f86'), sunsetFactor * 0.46);
 
     // Subtle natural seasonal sky/atmosphere character (Vasant, Garmi, Barsat, Sardi)
     if (season === 'garmi') {
-      horCol.lerp(new THREE.Color('#f2dfc0'), dayFactor * 0.28);
-      topCol.lerp(new THREE.Color('#4a86c9'), dayFactor * 0.18);
+      horCol.lerp(SCRATCH.cC.set('#f2dfc0'), dayFactor * 0.28);
+      topCol.lerp(SCRATCH.cC.set('#4a86c9'), dayFactor * 0.18);
     } else if (season === 'sardi') {
-      horCol.lerp(new THREE.Color('#dce7f2'), dayFactor * 0.32);
-      topCol.lerp(new THREE.Color('#356199'), dayFactor * 0.2);
+      horCol.lerp(SCRATCH.cC.set('#dce7f2'), dayFactor * 0.32);
+      topCol.lerp(SCRATCH.cC.set('#356199'), dayFactor * 0.2);
     } else if (season === 'barsat') {
-      horCol.lerp(new THREE.Color('#b6c8cf'), dayFactor * 0.24);
+      horCol.lerp(SCRATCH.cC.set('#b6c8cf'), dayFactor * 0.24);
     } else {
-      horCol.lerp(new THREE.Color('#f6e7cb'), dayFactor * 0.12);
+      horCol.lerp(SCRATCH.cC.set('#f6e7cb'), dayFactor * 0.12);
     }
 
     let cloudCover = season === 'barsat' ? 0.45 : season === 'garmi' ? 0.16 : 0.24;
@@ -265,23 +270,23 @@ export class WeatherSystem {
 
     if (weather === 'badal') {
       cloudCover = 0.82;
-      topCol.lerp(new THREE.Color('#6f7b85'), dayFactor * 0.72);
-      horCol.lerp(new THREE.Color('#9ea8b0'), dayFactor * 0.7);
+      topCol.lerp(SCRATCH.cC.set('#6f7b85'), dayFactor * 0.72);
+      horCol.lerp(SCRATCH.cC.set('#9ea8b0'), dayFactor * 0.7);
       fogDensity = 0.0036;
     } else if (weather === 'barish') {
       cloudCover = 0.96;
       rainAmount = 1.0;
-      topCol.lerp(new THREE.Color('#3d4954'), 0.78);
-      horCol.lerp(new THREE.Color('#697782'), 0.78);
+      topCol.lerp(SCRATCH.cC.set('#3d4954'), 0.78);
+      horCol.lerp(SCRATCH.cC.set('#697782'), 0.78);
       fogDensity = 0.0062;
     } else if (weather === 'kohra') {
       cloudCover = 0.5;
-      horCol.lerp(new THREE.Color('#dcd7c9'), dayFactor * 0.82 + 0.12);
+      horCol.lerp(SCRATCH.cC.set('#dcd7c9'), dayFactor * 0.82 + 0.12);
       fogDensity = 0.0155;
     } else if (weather === 'aandhi') {
       cloudCover = 0.65;
-      topCol.lerp(new THREE.Color('#a67e53'), dayFactor * 0.6);
-      horCol.lerp(new THREE.Color('#d1a36b'), dayFactor * 0.75);
+      topCol.lerp(SCRATCH.cC.set('#a67e53'), dayFactor * 0.6);
+      horCol.lerp(SCRATCH.cC.set('#d1a36b'), dayFactor * 0.75);
       fogDensity = 0.0095;
     }
 
@@ -314,12 +319,16 @@ export class WeatherSystem {
 
     // Fog
     if (!scene.fog || !(scene.fog instanceof THREE.FogExp2)) {
-      scene.fog = new THREE.FogExp2(horCol, fogDensity);
+      scene.fog = new THREE.FogExp2(horCol.clone(), fogDensity);
     } else {
       scene.fog.color.copy(horCol);
       scene.fog.density = fogDensity;
     }
-    scene.background = horCol;
+    if (scene.background instanceof THREE.Color) {
+      scene.background.copy(horCol);
+    } else {
+      scene.background = horCol.clone();
+    }
 
     // Sun / Moon Light (keep longer crisp golden-hour shadows at dawn/dusk!)
     sunLight.position.set(
@@ -330,7 +339,7 @@ export class WeatherSystem {
     sunLight.target.position.set(playerX, 0, playerZ);
     sunLight.target.updateMatrixWorld();
 
-    const sunColor = new THREE.Color('#fff5dc').lerp(new THREE.Color('#ff8e3c'), sunsetFactor * 0.9);
+    const sunColor = SCRATCH.cD.set('#fff5dc').lerp(SCRATCH.cC.set('#ff8e3c'), sunsetFactor * 0.9);
     if (nightAmount > 0.55) {
       sunLight.color.set('#8ab3ff');
       sunLight.intensity = 0.58 + this.lightningFlash * 2.4;
@@ -343,7 +352,7 @@ export class WeatherSystem {
     }
 
     // Cool sky fill vs warm rural Bihar earth bounce (keeps character faces & courtyards readable even at dawn/dusk!)
-    hemiLight.color.copy(topCol).lerp(new THREE.Color('#e4f0ff'), 0.40);
+    hemiLight.color.copy(topCol).lerp(SCRATCH.cC.set('#e4f0ff'), 0.40);
     hemiLight.groundColor.set(nightAmount > 0.5 ? '#26221e' : sunsetFactor > 0.35 ? '#a2744e' : '#7b7154');
     hemiLight.intensity = THREE.MathUtils.lerp(0.56, 1.18, dayFactor) * (weather === 'badal' ? 0.92 : weather === 'barish' ? 0.85 : 1.0);
 

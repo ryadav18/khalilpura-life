@@ -61,6 +61,26 @@ import { buildKhalilpuraScene, buildVehicleMesh, type BuiltVillage } from './vil
 import { VILLAGE_EVENT_CATALOG, VillageEventManager } from './villageEvents';
 import { WeatherSystem } from './weatherSystem';
 import { generateKhalilpuraWorld, type WorldData } from './worldData';
+import { PerfManager, SCRATCH } from './perfManager';
+import { COLLECTIBLE_SPOTS, V9Atmosphere } from './v9Atmosphere';
+import { MiniGameManager } from './miniGames';
+import {
+  BADGE_CATALOG,
+  createDefaultV9Progress,
+  EMPIRE_CATALOG,
+  ENCOUNTER_TEMPLATES,
+  FISH_PRICES,
+  getTodayKey,
+  LOGIN_STREAK_REWARDS,
+  ROUTE_CONTRACTS,
+  SKILL_CATALOG,
+  type EmpireUpgradeId,
+  type RandomEncounter,
+  type SkillId,
+} from './v9Progression';
+import { PostFxPipeline } from './postFx';
+import { createProceduralHDRISky } from './pbrTextures';
+import { PLAYER_SSS_SUN_DIR } from './playerModelLoader';
 
 const WEATHER_ORDER: WeatherType[] = ['dhoop', 'badal', 'barish', 'kohra', 'aandhi'];
 
@@ -81,6 +101,16 @@ export class GameEngine {
   private traffic!: TrafficSystem;
   private fuelEmptyToastCd = 0;
   private weatherSys: WeatherSystem;
+  private perf = new PerfManager();
+  private v9Fx = new V9Atmosphere();
+  private miniGames = new MiniGameManager();
+  private activeRace: { contractId: string; cpIdx: number; timeLeft: number } | null = null;
+  private activeEncounter: RandomEncounter | null = null;
+  private encounterTimer = 42;
+  public photoMode = false;
+  public photoFilter: 'none' | 'warm' | 'vintage' | 'vivid' | 'noir' = 'none';
+  public torchOn = false;
+  private loadedExistingSave = false;
   private economy = new EconomyManager();
   private interiors = new InteriorManager();
   private events = new VillageEventManager();
@@ -120,6 +150,11 @@ export class GameEngine {
   private settings: GameSettings = { ...DEFAULT_SETTINGS, buttonLayout: {} };
   private vehSpotLight: THREE.SpotLight;
   private envRT: THREE.WebGLRenderTarget | null = null;
+  private postFx!: PostFxPipeline;
+  private lastCamYaw = 0;
+  private hdriAccum = 0;
+  private lastHdriPhase = '';
+  private hdriGroundColor = new THREE.Color('#5a503a');
 
   // Input state (multi-touch independent!)
   public inputX = 0;
@@ -149,7 +184,18 @@ export class GameEngine {
     this.onHud = onHud;
     this.world = generateKhalilpuraWorld();
     const loaded = loadSave();
+    this.loadedExistingSave = !!loaded;
     this.state = loaded ? this.migrateSave(loaded) : this.createFreshState(1, 'Raju Yadav');
+    const v9Def = createDefaultV9Progress();
+    this.state.v9 = {
+      ...v9Def,
+      ...(this.state.v9 || {}),
+      skills: { ...v9Def.skills, ...(this.state.v9?.skills || {}) },
+      fishInventory: { ...v9Def.fishInventory, ...(this.state.v9?.fishInventory || {}) },
+      collectedIds: [...(this.state.v9?.collectedIds || [])],
+      unlockedBadges: [...(this.state.v9?.unlockedBadges || [])],
+      empire: [...(this.state.v9?.empire || [])],
+    };
     const autoRec = !loaded?.settings ? detectRecommendedSettings() : {};
     this.settings = {
       ...DEFAULT_SETTINGS,
@@ -173,36 +219,6 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    // Lightweight procedural sky-gradient PMREM for subtle reflections on chrome bikes, glass, tin roofs & wet roads
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    const envGeo = new THREE.SphereGeometry(12, 16, 10);
-    const envPos = envGeo.attributes.position as THREE.BufferAttribute;
-    const envColors = new Float32Array(envPos.count * 3);
-    const cZenith = new THREE.Color('#6ba6e8');
-    const cHorizon = new THREE.Color('#dce9f7');
-    const cGround = new THREE.Color('#7a6b4e');
-    const cTmp = new THREE.Color();
-    for (let i = 0; i < envPos.count; i++) {
-      const ny = envPos.getY(i) / 12;
-      if (ny >= 0) {
-        cTmp.copy(cHorizon).lerp(cZenith, Math.pow(ny, 0.7));
-      } else {
-        cTmp.copy(cHorizon).lerp(cGround, Math.min(1, -ny * 1.4));
-      }
-      envColors[i * 3] = cTmp.r;
-      envColors[i * 3 + 1] = cTmp.g;
-      envColors[i * 3 + 2] = cTmp.b;
-    }
-    envGeo.setAttribute('color', new THREE.BufferAttribute(envColors, 3));
-    const envMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide });
-    envScene.add(new THREE.Mesh(envGeo, envMat));
-    this.envRT = pmrem.fromScene(envScene, 0.04);
-    this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.42;
-    envGeo.dispose();
-    envMat.dispose();
-    pmrem.dispose();
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 620);
 
     // Dynamic headlight SpotLight attached to active vehicle!
@@ -214,6 +230,9 @@ export class GameEngine {
     const sky = createSkyDome();
     this.skyUniforms = sky.uniforms;
     this.scene.add(sky.mesh);
+
+    // Dynamic Procedural HDRI Sky baked to PMREM for crisp reflections on vehicles, tin roofs, glass & wet roads
+    this.refreshHDRI(true);
 
     this.hemiLight = new THREE.HemisphereLight('#d6ebff', '#6d5e43', 0.9);
     this.scene.add(this.hemiLight);
@@ -228,9 +247,13 @@ export class GameEngine {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.radius = 3.2;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.035;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    this.postFx = new PostFxPipeline(this.renderer, this.scene, this.camera);
 
     const tex = createTextureBundle();
     this.village = buildKhalilpuraScene(this.world, tex);
@@ -248,6 +271,12 @@ export class GameEngine {
 
     this.weatherSys = new WeatherSystem(this.village.smokeSources);
     this.scene.add(this.weatherSys.group);
+
+    this.scene.add(this.v9Fx.group);
+    this.v9Fx.syncCollectibles(this.state.v9!.collectedIds);
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
 
     this.scene.add(this.interiors.group);
     this.scene.add(this.events.group);
@@ -361,11 +390,47 @@ export class GameEngine {
     this.showToast(`Auto-detect applied: ${GRAPHICS_PRESETS[this.settings.graphicsMode].label}`, 'info');
   }
 
+  private refreshHDRI(force = false): void {
+    const t = this.state.timeOfDay;
+    const isNight = t >= 19.3 || t < 5.2;
+    const isDusk = (t >= 16.5 && t < 19.3) || (t >= 5.2 && t < 7.2);
+    const phase = `${isNight ? 'N' : isDusk ? 'G' : 'D'}_${this.state.weather}`;
+    if (!force && phase === this.lastHdriPhase) return;
+    this.lastHdriPhase = phase;
+    const nightAmt = isNight ? 1.0 : isDusk ? 0.35 : 0.0;
+    const sunDir = (this.skyUniforms?.uSunDir?.value as THREE.Vector3) || SCRATCH.v3a.set(0.4, 0.7, 0.5).normalize();
+    const topCol = (this.skyUniforms?.uTopColor?.value as THREE.Color) || new THREE.Color('#4a86d4');
+    const horCol = (this.skyUniforms?.uHorizonColor?.value as THREE.Color) || new THREE.Color('#dce9f7');
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    let nextRT: THREE.WebGLRenderTarget | null = null;
+    try {
+      const hdriTex = createProceduralHDRISky(sunDir, topCol, horCol, this.hdriGroundColor, nightAmt);
+      nextRT = pmrem.fromEquirectangular(hdriTex);
+      hdriTex.dispose();
+    } catch {
+      const envScene = new THREE.Scene();
+      const envGeo = new THREE.SphereGeometry(10, 12, 8);
+      const envMat = new THREE.MeshBasicMaterial({ color: horCol, side: THREE.BackSide });
+      envScene.add(new THREE.Mesh(envGeo, envMat));
+      nextRT = pmrem.fromScene(envScene, 0.04);
+      envGeo.dispose();
+      envMat.dispose();
+    } finally {
+      pmrem.dispose();
+    }
+    if (nextRT) {
+      if (this.envRT) this.envRT.dispose();
+      this.envRT = nextRT;
+      this.scene.environment = nextRT.texture;
+      this.scene.environmentIntensity = isNight ? 0.28 : this.state.weather === 'barish' ? 0.52 : 0.58;
+    }
+  }
+
   public applySettings(): void {
     const g = GRAPHICS_PRESETS[this.settings.graphicsMode];
     const c = COLOR_PRESETS[this.settings.colorMode];
-    const dpr = window.devicePixelRatio || 1;
-    this.renderer.setPixelRatio(Math.min(dpr, g.pixelRatioCap));
+    const dpr = Math.min(window.devicePixelRatio || 1, g.pixelRatioCap);
+    this.renderer.setPixelRatio(dpr);
     const sq = this.settings.shadowQuality ?? (g.shadows ? 'medium' : 'off');
     const shadowsOn = sq !== 'off' && g.shadows;
     const shadowRes = sq === 'low' ? 512 : sq === 'high' ? 2048 : sq === 'medium' ? 1024 : g.shadowSize;
@@ -381,9 +446,13 @@ export class GameEngine {
     this.sunLight.shadow.camera.top = g.shadowRange;
     this.sunLight.shadow.camera.bottom = -g.shadowRange;
     this.sunLight.shadow.camera.updateProjectionMatrix();
+    if (this.village?.pokharReflector) {
+      this.village.pokharReflector.visible = this.settings.graphicsMode !== 'smooth' && !this.interiors.isInside();
+    }
     this.camera.far = g.farClip;
     this.camera.updateProjectionMatrix();
     this.renderer.toneMappingExposure = g.exposureBoost * c.exposure;
+    this.postFx?.resize(window.innerWidth, window.innerHeight, dpr);
     // Remove expensive CSS filter pass on Android WebView (was crushing 144Hz phones to ~30 FPS!)
     this.canvasEl.style.filter = 'none';
     this.sunLight.color.set(c.sunTint);
@@ -484,6 +553,10 @@ export class GameEngine {
         ...(s.settings || {}),
         buttonLayout: { ...(s.settings?.buttonLayout || {}) },
       },
+      v9: {
+        ...createDefaultV9Progress(),
+        ...(s.v9 || {}),
+      },
     };
   }
 
@@ -552,9 +625,10 @@ export class GameEngine {
       })),
       animals: [],
       playerPos: { x: PLAYER_HOME_POS.x, z: PLAYER_HOME_POS.z - 8.2, yaw: Math.PI },
-      memories: ['Khalilpura v3.0 mein naya safar shuru hua (PIN 804426, Arwal, Bihar)!'],
+      memories: ['Khalilpura v9.0 mein naya safar shuru hua (PIN 804426, Arwal, Bihar)!'],
       autoWeather: true,
       muted: false,
+      v9: createDefaultV9Progress(),
     };
   }
 
@@ -2288,12 +2362,51 @@ export class GameEngine {
   }
 
   private handleResize = (): void => {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setSize(w, h);
+    this.postFx?.resize(w, h, this.renderer.getPixelRatio());
   };
 
   private shadowAccum = 0;
+
+  private syncEnvAndPostParams(): { rainAmt: number; nightAmt: number } {
+    const sunDir = this.skyUniforms?.uSunDir?.value as THREE.Vector3 | undefined;
+    if (sunDir) {
+      this.village.sssSunDirUniform.value.copy(sunDir).normalize();
+      PLAYER_SSS_SUN_DIR.value.copy(sunDir).normalize();
+    }
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    if (fog && this.village.volFogUniforms) {
+      this.village.volFogUniforms.uVolFogColor.value.copy(fog.color);
+      this.village.volFogUniforms.uVolFogDensity.value =
+        this.state.weather === 'kohra' ? 0.011 : this.state.weather === 'aandhi' ? 0.0085 : this.state.weather === 'barish' ? 0.0058 : 0.0018;
+      this.village.volFogUniforms.uVolFogHeight.value =
+        this.state.weather === 'kohra' ? 18.0 : this.state.weather === 'barish' ? 14.0 : 9.5;
+    }
+    const t = this.state.timeOfDay;
+    const nightAmt = t >= 19.3 || t < 5.2 ? 1.0 : t >= 17.5 ? (t - 17.5) / 1.8 : t < 6.5 ? (6.5 - t) / 1.3 : 0.0;
+    const rainAmt = this.state.weather === 'barish' ? 1.0 : this.state.weather === 'aandhi' ? 0.6 : 0.0;
+    return { rainAmt, nightAmt };
+  }
+
+  private renderFrame(motionBlurAmount: number): void {
+    const { rainAmt, nightAmt } = this.syncEnvAndPostParams();
+    const g = GRAPHICS_PRESETS[this.settings.graphicsMode];
+    const c = COLOR_PRESETS[this.settings.colorMode];
+    this.postFx.render(this.scene, this.camera, {
+      graphicsMode: this.settings.graphicsMode,
+      colorMode: this.settings.colorMode,
+      rainAmount: rainAmt,
+      nightAmount: nightAmt,
+      lightningFlash: this.weatherSys.getLightningFlash(),
+      motionBlurAmount,
+      timeSec: this.elapsed,
+      exposureBoost: g.exposureBoost * c.exposure,
+    });
+  }
 
   private loop = (ts: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
@@ -2332,6 +2445,13 @@ export class GameEngine {
       Math.min(1, dt * 1.8),
     );
 
+    // Throttled dynamic HDRI sky re-bake when time-of-day phase or weather shifts (~every 6s check)
+    this.hdriAccum += dt;
+    if (this.hdriAccum >= 6.0) {
+      this.hdriAccum = 0;
+      this.refreshHDRI(false);
+    }
+
     // Smooth shadow-map refresh cadence (~13 Hz) avoids Android GPU stalls in Ultra Extreme while keeping crisp shadows!
     this.shadowAccum += dt;
     if (this.shadowAccum >= 0.075) {
@@ -2345,6 +2465,19 @@ export class GameEngine {
       this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
       this.fpsAccum = 0;
       this.fpsFrames = 0;
+    }
+
+    // Adaptive Dynamic Resolution Scaling (keeps high-refresh phones silky locked!)
+    const drsRatio = this.perf.tick(
+      rawDt,
+      targetFps,
+      GRAPHICS_PRESETS[this.settings.graphicsMode].pixelRatioCap,
+      this.started,
+    );
+    if (drsRatio !== null && Math.abs(this.renderer.getPixelRatio() - drsRatio) >= 0.05) {
+      this.renderer.setPixelRatio(drsRatio);
+      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+      this.postFx?.resize(window.innerWidth, window.innerHeight, drsRatio);
     }
 
     if (!this.started) {
@@ -2365,6 +2498,7 @@ export class GameEngine {
         dt, this.camera.position.x, this.camera.position.z, false,
         this.npcs.npcs, this.state.timeOfDay > 18.0 || this.state.timeOfDay < 6.5,
       );
+      this.v9Fx.update(dt, this.elapsed, this.state.timeOfDay, this.state.weather, 0, 0, this.settings.effectsQuality ?? 'high');
       this.weatherSys.update(
         dt, this.elapsed, this.state.timeOfDay, this.state.weather, 0, 0, this.scene,
         this.sunLight, this.hemiLight, this.skyUniforms, this.village.waterUniforms,
@@ -2373,13 +2507,13 @@ export class GameEngine {
         this.getEffectiveSeason(),
       );
       this.village.updatePlots(this.world.plots, this.elapsed);
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame(0);
       return;
     }
 
     if (this.hitStopTimer > 0) {
       this.hitStopTimer -= dt;
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame(0.18);
       return;
     }
 
@@ -2594,6 +2728,14 @@ export class GameEngine {
         this.vehSpotLight.target.updateMatrixWorld();
         this.vehSpotLight.intensity = isHigh ? 52 : 28;
         this.vehSpotLight.distance = isHigh ? 36 : 22;
+      } else if (this.torchOn) {
+        const fx = Math.sin(this.player.yaw);
+        const fz = Math.cos(this.player.yaw);
+        this.vehSpotLight.position.set(this.player.x + fx * 0.6, this.player.y + 1.55, this.player.z + fz * 0.6);
+        this.vehSpotLight.target.position.set(this.player.x + fx * 11, this.player.y + 0.1, this.player.z + fz * 11);
+        this.vehSpotLight.target.updateMatrixWorld();
+        this.vehSpotLight.intensity = 34;
+        this.vehSpotLight.distance = 22;
       } else {
         this.vehSpotLight.intensity = 0;
       }
@@ -2696,6 +2838,7 @@ export class GameEngine {
         this.settings.camDistance ?? 4.6,
         () => {
           this.audio.playSwimSplash();
+          this.v9Fx.spawnSwimRipple(this.player.x, this.player.z);
           this.spawnImpactBurst(this.player.x, 0.12, this.player.z, 0xdbeafe, 4);
         },
       );
@@ -2809,6 +2952,9 @@ export class GameEngine {
         this.getEffectiveSeason(),
         () => this.audio.playThunder(),
       );
+      this.v9Fx.update(dt, this.elapsed, this.state.timeOfDay, this.state.weather, this.player.x, this.player.z, this.settings.effectsQuality ?? 'high');
+      this.miniGames.update(dt);
+      this.updateV9Gameplay(dt);
       this.village.updatePlots(this.world.plots, this.elapsed);
       this.lodTimer -= dt;
       if (this.lodTimer <= 0) {
@@ -2816,6 +2962,9 @@ export class GameEngine {
         const gm = this.settings.graphicsMode;
         const lodDist = gm === 'smooth' ? 75 : gm === 'balanced' ? 120 : gm === 'ultra' ? 175 : 240;
         this.village.updateLOD(this.player.x, this.player.z, lodDist, !inAnyInterior);
+        if (this.village.pokharReflector) {
+          this.village.pokharReflector.visible = gm !== 'smooth' && !inAnyInterior;
+        }
       }
       this.audio.updateAmbience(this.state.timeOfDay, this.state.weather, this.elapsed, inAnyInterior, this.player.x, this.player.z);
 
@@ -2826,7 +2975,18 @@ export class GameEngine {
       }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    // Velocity-aware radial Motion Blur (fast camera whip + speeding vehicle/sprint!)
+    const camYawDelta = Math.abs(Math.atan2(Math.sin(this.player.camYaw - this.lastCamYaw), Math.cos(this.player.camYaw - this.lastCamYaw)));
+    this.lastCamYaw = this.player.camYaw;
+    const turnBlur = Math.min(0.65, (camYawDelta / Math.max(dt, 0.008)) * 0.065);
+    const vehSpd = Math.abs(this.player.activeVehicle?.speed || 0);
+    const speedBlur = this.player.activeVehicle
+      ? Math.min(0.8, Math.max(0, (vehSpd - 6) / 18) + (this.boostPressed ? 0.25 : 0))
+      : this.sprinting || this.sprintLocked
+        ? Math.min(0.24, Math.hypot(this.inputX, this.inputY) * 0.16)
+        : 0;
+    const motionBlurAmount = this.paused || this.photoMode ? 0 : Math.min(1, Math.max(turnBlur, speedBlur));
+    this.renderFrame(motionBlurAmount);
 
     this.hudEmitAccum += dt;
     if (this.hudEmitAccum >= 0.12) {
@@ -2858,7 +3018,7 @@ export class GameEngine {
     // Project floating damage / XP popups onto screen %
     const floatingPopups: FloatingPopup[] = [];
     for (const f of this.floatingList) {
-      const p = new THREE.Vector3(f.wx, f.wy, f.wz).project(this.camera);
+      const p = SCRATCH.v3b.set(f.wx, f.wy, f.wz).project(this.camera);
       if (p.z < 1) {
         floatingPopups.push({
           id: f.id,
@@ -2979,6 +3139,43 @@ export class GameEngine {
       isSwimming: this.player.isSwimming,
       sprintLocked: this.sprintLocked,
       trafficDots: this.traffic ? this.traffic.agents.map((a) => ({ x: a.x, z: a.z })) : [],
+      collectibleDots: COLLECTIBLE_SPOTS.filter((c) => !this.state.v9?.collectedIds.includes(c.id)).map((c) => ({ x: c.x, z: c.z })),
+      v9: this.state.v9
+        ? {
+            ...this.state.v9,
+            skills: { ...this.state.v9.skills },
+            fishInventory: { ...this.state.v9.fishInventory },
+            collectedIds: [...this.state.v9.collectedIds],
+            unlockedBadges: [...this.state.v9.unlockedBadges],
+            empire: [...this.state.v9.empire],
+          }
+        : undefined,
+      activeRace: this.activeRace
+        ? (() => {
+            const rc = ROUTE_CONTRACTS.find((r) => r.id === this.activeRace!.contractId);
+            if (!rc) return null;
+            const cp = rc.checkpoints[this.activeRace!.cpIdx];
+            return {
+              id: rc.id,
+              kind: rc.kind,
+              title: rc.title,
+              cpIdx: this.activeRace!.cpIdx,
+              cpTotal: rc.checkpoints.length,
+              cpLabel: cp?.label || 'Finish',
+              timeLeft: this.activeRace!.timeLeft,
+            };
+          })()
+        : null,
+      activeEncounter: this.activeEncounter ? { ...this.activeEncounter } : null,
+      photoMode: this.photoMode,
+      photoFilter: this.photoFilter,
+      coolModeSuggested: this.perf.coolModeSuggested,
+      drsScale: this.perf.drsMultiplier,
+      torchOn: this.torchOn,
+      cricket: { ...this.miniGames.cricket },
+      fishing: { ...this.miniGames.fishing },
+      akhara: { ...this.miniGames.akhara },
+      hasSave: this.loadedExistingSave,
       playerX: this.player.x,
       playerZ: this.player.z,
       playerYaw: this.player.yaw,
@@ -2988,6 +3185,406 @@ export class GameEngine {
       shopMode: this.shopMode,
       plots: this.world.plots,
     });
+  }
+
+  private updateV9Gameplay(dt: number): void {
+    if (!this.state.v9) this.state.v9 = createDefaultV9Progress();
+    const v9 = this.state.v9;
+
+    // 1. Pickup nearby hidden "Purani Yaadein" collectible shards (25 across existing map!)
+    for (let i = 0; i < COLLECTIBLE_SPOTS.length; i++) {
+      const sp = COLLECTIBLE_SPOTS[i];
+      if (v9.collectedIds.includes(sp.id)) continue;
+      if (Math.hypot(this.player.x - sp.x, this.player.z - sp.z) < 2.35) {
+        v9.collectedIds.push(sp.id);
+        this.v9Fx.syncCollectibles(v9.collectedIds);
+        this.state.rupees += sp.rewardRs;
+        this.gainXp(35);
+        this.audio.playCoin();
+        this.spawnImpactBurst(sp.x, 1.2, sp.z, 0xfacc15, 10);
+        this.addPopup(`+₹${sp.rewardRs} YAAD!`, '#fde047', sp.x, 2.3, sp.z);
+        this.showToast(`Mili: ${sp.label} (${v9.collectedIds.length}/25) +₹${sp.rewardRs}`, 'good');
+        this.evaluateBadges();
+        this.persist();
+      }
+    }
+
+    // 3. Active Time-Trial Race / Delivery Contract checkpoint progression
+    if (this.activeRace) {
+      const rc = ROUTE_CONTRACTS.find((r) => r.id === this.activeRace!.contractId);
+      if (rc) {
+        this.activeRace.timeLeft -= dt;
+        const cp = rc.checkpoints[this.activeRace.cpIdx];
+        if (cp) {
+          this.v9Fx.setCheckpoint(cp.x, cp.z, rc.kind === 'race' ? 0x38bdf8 : 0x4ade80);
+          if (Math.hypot(this.player.x - cp.x, this.player.z - cp.z) < 7.2) {
+            this.audio.playCoin();
+            this.activeRace.cpIdx++;
+            if (this.activeRace.cpIdx >= rc.checkpoints.length) {
+              const bonus = Math.max(0, Math.round(this.activeRace.timeLeft * 2));
+              const total = rc.rewardRs + bonus;
+              const elapsedSec = Math.round(rc.timeLimitSec - this.activeRace.timeLeft);
+              this.economy.credit(this.state, total, `${rc.title}`, 'mission', this.formatTime(this.state.timeOfDay));
+              this.gainXp(90);
+              if (rc.kind === 'race') {
+                v9.racesWon++;
+                if (v9.bestRaceSec === null || elapsedSec < v9.bestRaceSec) v9.bestRaceSec = elapsedSec;
+              } else {
+                v9.deliveriesDone++;
+              }
+              this.v9Fx.setCheckpoint(null, null);
+              this.activeRace = null;
+              this.clearWaypoint();
+              this.v9Fx.spawnFestivalBurst(this.player.x, this.player.z, 0x38bdf8);
+              this.showToast(`${rc.title} Poora! +₹${total} (${elapsedSec}s)`, 'good');
+              this.evaluateBadges();
+              this.persist();
+            } else {
+              const nxt = rc.checkpoints[this.activeRace.cpIdx];
+              this.v9Fx.setCheckpoint(nxt.x, nxt.z, rc.kind === 'race' ? 0x38bdf8 : 0x4ade80);
+              this.setWaypoint(nxt.x, nxt.z, nxt.label, true);
+              this.showToast(`Checkpoint! Agla: ${nxt.label}`, 'info');
+            }
+          }
+        }
+        if (this.activeRace && this.activeRace.timeLeft <= 0) {
+          this.activeRace = null;
+          this.v9Fx.setCheckpoint(null, null);
+          this.clearWaypoint();
+          this.showToast('Time khatam! Hub se dobara Race/Delivery start karo.', 'warn');
+        }
+      }
+    }
+
+    // 4. Random Live Village Encounters (Power Cut, Cow Block, Puncture, Baraat!)
+    if (!this.activeEncounter) {
+      this.encounterTimer -= dt;
+      if (this.encounterTimer <= 0) {
+        this.encounterTimer = 95 + Math.random() * 45;
+        const tpl = ENCOUNTER_TEMPLATES[Math.floor(Math.random() * ENCOUNTER_TEMPLATES.length)];
+        this.activeEncounter = { ...tpl, timer: 90 };
+        this.showToast(`GAON EVENT: ${tpl.title} (Hub se Help / Go!)`, 'info');
+        if (tpl.id === 'baraat') this.v9Fx.spawnFestivalBurst(tpl.x, tpl.z, 0xf472b6);
+      }
+    } else {
+      this.activeEncounter.timer -= dt;
+      if (Math.hypot(this.player.x - this.activeEncounter.x, this.player.z - this.activeEncounter.z) < 6.0) {
+        this.helpActiveEncounter();
+      } else if (this.activeEncounter.timer <= 0) {
+        this.activeEncounter = null;
+      }
+    }
+  }
+
+  public evaluateBadges(): void {
+    const v9 = this.state.v9!;
+    for (const b of BADGE_CATALOG) {
+      if (v9.unlockedBadges.includes(b.id)) continue;
+      if (b.check(v9, { harvests: this.state.totalHarvests, badmash: this.state.badmashDefeated, level: this.state.level })) {
+        v9.unlockedBadges.push(b.id);
+        this.gainXp(40);
+        this.showToast(`BADGE UNLOCKED: ${b.label}!`, 'good');
+      }
+    }
+  }
+
+  public claimLoginStreak(): void {
+    const v9 = this.state.v9!;
+    const today = getTodayKey();
+    if (v9.lastLoginDate === today) {
+      this.showToast(`Aaj ka Day ${v9.loginStreak} bonus pehle hi le liya!`, 'info');
+      return;
+    }
+    v9.loginStreak = (v9.loginStreak % 7) + 1;
+    v9.lastLoginDate = today;
+    const reward = LOGIN_STREAK_REWARDS[v9.loginStreak - 1] || LOGIN_STREAK_REWARDS[0];
+    this.economy.credit(this.state, reward.rs, `Daily Streak Day ${v9.loginStreak}`, 'mission', this.formatTime(this.state.timeOfDay));
+    this.audio.playMissionUp();
+    this.showToast(reward.note, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public upgradeSkill(id: SkillId): void {
+    const v9 = this.state.v9!;
+    const meta = SKILL_CATALOG.find((s) => s.id === id);
+    if (!meta) return;
+    const cur = v9.skills[id] || 0;
+    if (cur >= meta.maxLvl) {
+      this.showToast(`${meta.label} MAX level par hai!`, 'info');
+      return;
+    }
+    const cost = meta.baseCost + cur * 55;
+    if (this.state.rupees < cost) {
+      this.showToast(`₹${cost} chahiye ${meta.label} upgrade ke liye!`, 'warn');
+      return;
+    }
+    this.state.rupees -= cost;
+    v9.skills[id] = cur + 1;
+    this.audio.playMissionUp();
+    this.showToast(`${meta.label} Level ${cur + 1}!`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public buyEmpireUpgrade(id: EmpireUpgradeId): void {
+    const v9 = this.state.v9!;
+    if (v9.empire.includes(id)) {
+      this.showToast('Ye upgrade pehle se aapke paas hai!', 'info');
+      return;
+    }
+    const meta = EMPIRE_CATALOG.find((e) => e.id === id);
+    if (!meta) return;
+    if (this.state.rupees < meta.cost) {
+      this.showToast(`${meta.label} ke liye ₹${meta.cost} chahiye!`, 'warn');
+      return;
+    }
+    this.state.rupees -= meta.cost;
+    v9.empire.push(id);
+    if (id === 'home_balcony') {
+      this.state.houseLevel = Math.max(this.state.houseLevel, 3);
+      this.village.updateHouseLevel(this.state.houseLevel);
+    }
+    this.gainXp(80);
+    this.audio.playMissionUp();
+    this.showToast(`Khareeda: ${meta.label}! (${meta.perk})`, 'good');
+    this.evaluateBadges();
+    this.persist();
+    this.emitHud();
+  }
+
+  public startRouteContract(contractId: string): void {
+    const rc = ROUTE_CONTRACTS.find((r) => r.id === contractId);
+    if (!rc) return;
+    this.activeRace = { contractId: rc.id, cpIdx: 0, timeLeft: rc.timeLimitSec };
+    const cp0 = rc.checkpoints[0];
+    this.v9Fx.setCheckpoint(cp0.x, cp0.z, rc.kind === 'race' ? 0x38bdf8 : 0x4ade80);
+    this.setWaypoint(cp0.x, cp0.z, cp0.label, true);
+    this.shopMode = null;
+    this.showToast(`${rc.title} SHURU! Pehla checkpoint: ${cp0.label}`, 'good');
+    this.emitHud();
+  }
+
+  public cancelRouteContract(): void {
+    this.activeRace = null;
+    this.v9Fx.setCheckpoint(null, null);
+    this.clearWaypoint();
+    this.showToast('Race / Delivery cancel ho gayi.', 'info');
+    this.emitHud();
+  }
+
+  public buyFishingRod(): void {
+    const v9 = this.state.v9!;
+    if (v9.hasFishingRod) return;
+    if (this.state.rupees < 95) {
+      this.showToast('Bansi (Fishing Rod) ke liye ₹95 chahiye!', 'warn');
+      return;
+    }
+    this.state.rupees -= 95;
+    v9.hasFishingRod = true;
+    this.audio.playActionPop();
+    this.showToast('Bamboo Bansi kharidi! Ab Pokhar se machhli pakdo!', 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public castFishingLine(): void {
+    const v9 = this.state.v9!;
+    if (!v9.hasFishingRod) {
+      this.showToast('Pehle Fishing Rod (₹95) kharido!', 'warn');
+      return;
+    }
+    this.miniGames.castLine();
+    this.audio.playSwimSplash();
+    this.v9Fx.spawnSwimRipple(60, -38);
+    this.emitHud();
+  }
+
+  public reelFishingLine(): void {
+    const res = this.miniGames.reelFish();
+    const v9 = this.state.v9!;
+    if (res.ok && res.species) {
+      v9.fishInventory[res.species]++;
+      v9.fishCaught++;
+      this.gainXp(25);
+      this.audio.playCoin();
+      this.showToast(res.msg, 'good');
+      this.evaluateBadges();
+      this.persist();
+    } else {
+      this.showToast(res.msg, 'warn');
+    }
+    this.emitHud();
+  }
+
+  public sellAllFish(): void {
+    const v9 = this.state.v9!;
+    const fi = v9.fishInventory;
+    const bargainMult = 1 + (v9.skills.bargain || 0) * 0.07;
+    const raw =
+      fi.rohu * FISH_PRICES.rohu +
+      fi.katla * FISH_PRICES.katla +
+      fi.mangur * FISH_PRICES.mangur +
+      fi.golden * FISH_PRICES.golden;
+    if (raw <= 0) {
+      this.showToast('Bechne ke liye koi machhli nahi hai!', 'warn');
+      return;
+    }
+    const earn = Math.round(raw * bargainMult);
+    fi.rohu = fi.katla = fi.mangur = fi.golden = 0;
+    v9.fishEarned += earn;
+    this.economy.credit(this.state, earn, 'Pokhar Machhli Bikri', 'shop', this.formatTime(this.state.timeOfDay));
+    this.audio.playCoin();
+    this.showToast(`Machhli bech kar +₹${earn} kamaye!`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public startCricketMatch(): void {
+    this.miniGames.startCricket();
+    this.audio.playActionPop();
+    this.emitHud();
+  }
+
+  public swingCricketBat(): void {
+    const res = this.miniGames.swingCricket();
+    const v9 = this.state.v9!;
+    if (res.runs >= 4) this.audio.playCoin();
+    else this.audio.playDandaHit();
+    if (res.finished) {
+      v9.cricketHighScore = Math.max(v9.cricketHighScore, this.miniGames.cricket.runs);
+      if (res.won) {
+        v9.cricketWins++;
+        this.economy.credit(this.state, 120, 'Gali Cricket Trophy', 'mission', this.formatTime(this.state.timeOfDay));
+        this.gainXp(65);
+        this.v9Fx.spawnFestivalBurst(this.player.x, this.player.z, 0xfacc15);
+        this.showToast(res.msg, 'good');
+        this.evaluateBadges();
+      } else {
+        this.showToast(res.msg, 'warn');
+      }
+      this.persist();
+    }
+    this.emitHud();
+  }
+
+  public startAkharaRound(round = 1): void {
+    this.miniGames.startAkhara(round);
+    this.audio.playDandaSwing();
+    this.emitHud();
+  }
+
+  public akharaMove(kind: 'mukka' | 'danda' | 'block' | 'finisher'): void {
+    const v9 = this.state.v9!;
+    const res = this.miniGames.akharaAction(kind, v9.skills.combat || 0);
+    if (kind === 'block') this.audio.playBlock();
+    else if (kind === 'finisher' || kind === 'danda') this.audio.playDandaHit();
+    else this.audio.playPunchHit();
+    if (res.finished && res.won) {
+      v9.akharaWins++;
+      const prize = 90 + this.miniGames.akhara.round * 50;
+      this.economy.credit(this.state, prize, `Akhara Round ${this.miniGames.akhara.round}`, 'mission', this.formatTime(this.state.timeOfDay));
+      this.gainXp(70);
+      this.showToast(`${res.msg} +₹${prize}!`, 'good');
+      this.evaluateBadges();
+      this.persist();
+    } else if (res.finished) {
+      this.showToast(res.msg, 'warn');
+    }
+    this.emitHud();
+  }
+
+  public triggerFestivalAction(kind: 'chhath' | 'holi' | 'diwali' | 'mela'): void {
+    const v9 = this.state.v9!;
+    v9.festivalsPlayed++;
+    this.state.stats.happiness = Math.min(100, this.state.stats.happiness + 18);
+    this.state.karma += 12;
+    this.gainXp(45);
+    const col = kind === 'chhath' ? 0xfb923c : kind === 'holi' ? 0xf472b6 : kind === 'diwali' ? 0xfacc15 : 0x38bdf8;
+    const msgMap = {
+      chhath: 'Chhath Ghat par Arghya & Diya arpan kiya! Jai Chhathi Maiya!',
+      holi: 'Holi Hai!! Rang-gulal khel kar sabko khush kiya!',
+      diwali: 'Shubh Diwali! Patakhe aur diyon se gaon jagmaga utha!',
+      mela: 'Gaon Mela balloon-shoot & jalebi khayi! +₹50 lucky prize!',
+    };
+    if (kind === 'mela') this.state.rupees += 50;
+    this.v9Fx.spawnFestivalBurst(this.player.x, this.player.z, col);
+    this.audio.playMissionUp();
+    this.showToast(msgMap[kind], 'good');
+    this.evaluateBadges();
+    this.persist();
+    this.emitHud();
+  }
+
+  public helpActiveEncounter(): void {
+    if (!this.activeEncounter) return;
+    const enc = this.activeEncounter;
+    this.activeEncounter = null;
+    this.state.v9!.encountersHelped++;
+    this.state.karma += 15;
+    this.economy.credit(this.state, enc.rewardRs, enc.title, 'mission', this.formatTime(this.state.timeOfDay));
+    this.gainXp(45);
+    this.v9Fx.spawnFestivalBurst(this.player.x, this.player.z, 0x4ade80);
+    this.audio.playMissionUp();
+    this.showToast(`Shabash! ${enc.title} poora kiya! +₹${enc.rewardRs}`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public togglePhotoMode(): void {
+    this.photoMode = !this.photoMode;
+    this.shopMode = null;
+    this.showToast(this.photoMode ? 'Photo Mode ON — Camera ghumao & screenshot lo!' : 'Photo Mode OFF', 'info');
+    this.emitHud();
+  }
+
+  public setPhotoFilter(f: 'none' | 'warm' | 'vintage' | 'vivid' | 'noir'): void {
+    this.photoFilter = f;
+    this.emitHud();
+  }
+
+  public toggleTorch(): void {
+    this.torchOn = !this.torchOn;
+    this.audio.playActionPop();
+    this.showToast(this.torchOn ? 'Haath ki Torch ON!' : 'Torch OFF', 'info');
+    this.emitHud();
+  }
+
+  public triggerQuickEmote(kind: 'namaste' | 'dance' | 'chai'): void {
+    this.audio.unlock();
+    if (kind === 'namaste') {
+      this.audio.playActionPop();
+      this.addPopup('PRANAM!', '#fde047', this.player.x, 2.3, this.player.z);
+      this.showToast('Sabko Namaste bola! (+5 Karma)', 'good');
+      this.state.karma += 5;
+    } else if (kind === 'dance') {
+      this.audio.playMissionUp();
+      this.v9Fx.spawnFestivalBurst(this.player.x, this.player.z, 0xf472b6);
+      this.state.stats.happiness = Math.min(100, this.state.stats.happiness + 10);
+      this.showToast('Desi Bhojpuri Beat pe Naach! (+10 Khushi)', 'funny');
+    } else if (kind === 'chai') {
+      if (this.state.rupees >= 10) {
+        this.state.rupees -= 10;
+        this.state.stats.energy = Math.min(100, this.state.stats.energy + 30);
+        this.state.stats.thirst = Math.min(100, this.state.stats.thirst + 22);
+        this.audio.playActionPop();
+        this.showToast('Garama-garam Chai pi (-₹10)! Energy +30!', 'good');
+      } else {
+        this.showToast('Chai ke liye ₹10 chahiye!', 'warn');
+      }
+    }
+    this.emitHud();
+  }
+
+  public applyCoolSmoothMode(): void {
+    this.perf.dismissCoolPrompt();
+    this.updateSettings({ graphicsMode: 'balanced', shadowQuality: 'low', effectsQuality: 'medium', fpsMode: 'ultra' });
+    this.showToast('Cool Smooth Mode ON — Phone thanda & lag-free!', 'good');
+  }
+
+  public dismissCoolModePrompt(): void {
+    this.perf.dismissCoolPrompt();
+    this.emitHud();
   }
 
   public dispose(): void {
@@ -3004,11 +3601,13 @@ export class GameEngine {
     this.interiors.dispose();
     this.events.dispose();
     this.weatherSys.dispose();
+    this.v9Fx.dispose();
     if (this.envRT) {
       this.scene.environment = null;
       this.envRT.dispose();
       this.envRT = null;
     }
+    this.postFx?.dispose();
     this.renderer.dispose();
   }
 }

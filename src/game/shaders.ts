@@ -110,7 +110,7 @@ export function createSkyDome(): { mesh: THREE.Mesh; uniforms: Record<string, TH
           col = mix(col, cloudCol, density * horizonFade * 0.86);
         }
 
-        // Twinkling stars & faint Milky Way glow at night
+        // Twinkling stars, faint Milky Way & occasional shooting star at night
         if (uNightAmount > 0.05 && dir.y > 0.06) {
           float milky = exp(-pow(abs(dir.x * 0.6 + dir.z * 0.8), 2.0) * 14.0) * smoothstep(0.1, 0.7, dir.y);
           col += vec3(0.14, 0.18, 0.28) * milky * uNightAmount * (1.0 - uCloudCover * 0.9) * 0.55;
@@ -119,6 +119,18 @@ export function createSkyDome(): { mesh: THREE.Mesh; uniforms: Record<string, TH
           if (s > 0.9935) {
             float twinkle = 0.55 + 0.45 * sin(uTime * 2.8 + s * 110.0);
             col += vec3(0.93, 0.96, 1.0) * twinkle * uNightAmount * (1.0 - uCloudCover * 0.88) * smoothstep(0.06, 0.32, dir.y);
+          }
+          // Periodic shooting star streaking across zenith
+          float meteorPhase = fract(uTime * 0.075);
+          if (meteorPhase < 0.08 && dir.y > 0.22) {
+            float mt = meteorPhase / 0.08;
+            vec2 head = vec2(-0.45 + mt * 0.9, 0.62 - mt * 0.36);
+            vec2 pSky = dir.xy;
+            vec2 seg = pSky - head;
+            float along = clamp(dot(seg, normalize(vec2(-0.9, 0.36))), 0.0, 0.16);
+            float perp = length(seg - normalize(vec2(-0.9, 0.36)) * along);
+            float trail = smoothstep(0.008, 0.0, perp) * (1.0 - along / 0.16) * (1.0 - mt * 0.6);
+            col += vec3(1.0, 0.97, 0.88) * trail * uNightAmount * (1.0 - uCloudCover * 0.9) * 1.45;
           }
         }
 
@@ -145,6 +157,9 @@ export function createPokharWater(rx: number, rz: number): {
     uHorizonColor: { value: new THREE.Color('#f7d5a2') },
     uRainAmount: { value: 0 },
     uNightAmount: { value: 0 },
+    uPlanarRefl: { value: null as THREE.Texture | null },
+    uUsePlanar: { value: 0.0 },
+    uTexMatrix: { value: new THREE.Matrix4() },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -153,8 +168,10 @@ export function createPokharWater(rx: number, rz: number): {
     vertexShader: /* glsl */ `
       uniform float uTime;
       uniform float uRainAmount;
+      uniform mat4 uTexMatrix;
       varying vec3 vWorldPos;
       varying vec2 vUv;
+      varying vec4 vReflUv;
       void main() {
         vUv = uv;
         vec3 pos = position;
@@ -162,6 +179,7 @@ export function createPokharWater(rx: number, rz: number): {
         pos.z += sin(pos.x * 0.45 + uTime * 2.1) * cos(pos.y * 0.4 + uTime * 1.6) * amp;
         vec4 wp = modelMatrix * vec4(pos, 1.0);
         vWorldPos = wp.xyz;
+        vReflUv = uTexMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -172,8 +190,11 @@ export function createPokharWater(rx: number, rz: number): {
       uniform vec3 uHorizonColor;
       uniform float uRainAmount;
       uniform float uNightAmount;
+      uniform sampler2D uPlanarRefl;
+      uniform float uUsePlanar;
       varying vec3 vWorldPos;
       varying vec2 vUv;
+      varying vec4 vReflUv;
 
       float wave(vec2 p) {
         float w = sin(p.x * 1.45 + uTime * 1.65) * 0.45;
@@ -221,10 +242,17 @@ export function createPokharWater(rx: number, rz: number): {
         waterCol += vec3(0.24, 0.32, 0.22) * max(0.0, caustic) * cMask * 0.45;
         waterCol *= (1.0 - uNightAmount * 0.68);
 
-        // Dynamic sky + warm horizon + bank foliage reflections
+        // Dynamic sky + live PLANAR Reflector mirror distorted by ripples!
         vec3 reflDir = reflect(-viewDir, normal);
         vec3 skyRefl = mix(uHorizonColor, uSkyColor, clamp(reflDir.y * 1.65, 0.0, 1.0));
         vec3 bankRefl = mix(vec3(0.14, 0.25, 0.13) * (1.0 - uNightAmount * 0.7), skyRefl, smoothstep(0.96, 0.42, dist));
+        if (uUsePlanar > 0.5 && vReflUv.w > 0.001) {
+          vec2 projUv = vReflUv.xy / vReflUv.w;
+          projUv += normal.xz * (0.045 + uRainAmount * 0.035);
+          projUv = clamp(projUv, 0.005, 0.995);
+          vec3 mirrorCol = texture2D(uPlanarRefl, projUv).rgb;
+          bankRefl = mix(bankRefl, mirrorCol, 0.76);
+        }
         vec3 col = mix(waterCol, bankRefl, clamp(0.28 + fresnel * 0.7, 0.0, 0.93));
 
         // Subtle animated sun/moon sparkle path across ripples
@@ -245,7 +273,7 @@ export function createPokharWater(rx: number, rz: number): {
         // Soft shoreline foam/edge feathering
         float edgeWet = smoothstep(0.92, 0.99, dist) * 0.14 * (1.0 - uNightAmount * 0.7);
         col += vec3(0.76, 0.78, 0.68) * edgeWet;
-        float alpha = smoothstep(1.0, 0.82, dist) * 0.94;
+        float alpha = smoothstep(1.0, 0.82, dist) * 0.68;
         gl_FragColor = vec4(col, alpha);
       }
     `,
