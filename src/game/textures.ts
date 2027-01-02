@@ -36,9 +36,11 @@ export interface TextureBundle {
   khaprailBump: THREE.CanvasTexture;
   tinMap: THREE.CanvasTexture;
   concreteMap: THREE.CanvasTexture;
+  concreteBump: THREE.CanvasTexture;
   kharanjaMap: THREE.CanvasTexture;
   kharanjaBump: THREE.CanvasTexture;
   roadMap: THREE.CanvasTexture;
+  roadBump: THREE.CanvasTexture;
   grassMap: THREE.CanvasTexture;
   soilMap: THREE.CanvasTexture;
   doorMap: THREE.CanvasTexture;
@@ -593,6 +595,48 @@ function createHeadlightGlowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createRoadBump(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  const rand = seededRand(1414);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 6500; i++) {
+    const v = Math.floor(92 + rand() * 76);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(rand() * size, rand() * size, 2, 2);
+  }
+  ctx.strokeStyle = '#363636';
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 6; i++) {
+    let cx = 36 + rand() * (size - 72);
+    let cy = rand() * size;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let s = 0; s < 5; s++) {
+      cx += (rand() - 0.5) * 18;
+      cy += 8 + rand() * 20;
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+  }
+  return configureTex(c, 1, 12, false);
+}
+
+function createConcreteBump(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  const rand = seededRand(1515);
+  ctx.fillStyle = '#888888';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 3800; i++) {
+    const v = Math.floor(105 + rand() * 68);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(rand() * size, rand() * size, 2, 2);
+  }
+  return configureTex(c, 2, 2, false);
+}
+
 export function createTextureBundle(): TextureBundle {
   const brick = createBrickTextures();
   const khaprail = createKhaprailTextures();
@@ -608,9 +652,11 @@ export function createTextureBundle(): TextureBundle {
     khaprailBump: khaprail.bump,
     tinMap: createTinTexture(),
     concreteMap: createConcreteTexture(),
+    concreteBump: createConcreteBump(),
     kharanjaMap: kharanja.map,
     kharanjaBump: kharanja.bump,
     roadMap: createRoadTexture(),
+    roadBump: createRoadBump(),
     grassMap: createGrassTexture(),
     soilMap: createSoilTexture(),
     doorMap: createDoorTexture(),

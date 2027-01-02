@@ -19,12 +19,39 @@ export class WeatherSystem {
   private smokePos: Float32Array;
   private smokeLife: Float32Array;
   private smokeSources: THREE.Vector3[];
+  private roadDust: THREE.Points;
+  private roadDustPos: Float32Array;
+  private puffTex: THREE.CanvasTexture;
+  private effectsScale = 1.0;
   private birds: THREE.Mesh[] = [];
   private lightningFlash = 0;
+  private dayBulbCol = new THREE.Color('#7e735d');
+  private warmBulbCol = new THREE.Color('#ffe08a');
 
   public setRainCap(count: number): void {
-    this.activeRainCount = Math.min(this.rainCount, Math.max(120, count));
+    this.activeRainCount = Math.min(this.rainCount, Math.max(100, count));
     this.rainLines.geometry.setDrawRange(0, this.activeRainCount * 2);
+  }
+
+  public setEffectsQuality(q: 'low' | 'medium' | 'high'): void {
+    this.effectsScale = q === 'low' ? 0.35 : q === 'medium' ? 0.7 : 1.0;
+    const roadMat = this.roadDust.material as THREE.PointsMaterial;
+    roadMat.opacity = 0.22 * this.effectsScale;
+    const fMat = this.fireflies.material as THREE.PointsMaterial;
+    fMat.opacity = 0.85 * Math.max(0.4, this.effectsScale);
+    const sMat = this.smokeParticles.material as THREE.PointsMaterial;
+    sMat.opacity = 0.32 * Math.max(0.4, this.effectsScale);
+    this.fireflies.geometry.setDrawRange(0, Math.round(90 * Math.max(0.35, this.effectsScale)));
+  }
+
+  public dispose(): void {
+    this.puffTex.dispose();
+    this.group.traverse((o) => {
+      const obj = o as THREE.Mesh;
+      if (obj.geometry) obj.geometry.dispose();
+      const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
+      mats.forEach((m) => m.dispose());
+    });
   }
 
   constructor(smokeSources: THREE.Vector3[]) {
@@ -59,7 +86,7 @@ export class WeatherSystem {
     this.dustPoints.visible = false;
     this.group.add(this.dustPoints);
 
-    // Soft radial sprite texture so steam/smoke & fireflies never render as flat squares!
+    // Soft radial sprite texture so steam/smoke, road dust & fireflies never render as flat squares!
     const puffCanvas = document.createElement('canvas');
     puffCanvas.width = 64;
     puffCanvas.height = 64;
@@ -70,7 +97,30 @@ export class WeatherSystem {
     pg.addColorStop(1, 'rgba(255,255,255,0)');
     pctx.fillStyle = pg;
     pctx.fillRect(0, 0, 64, 64);
-    const puffTex = new THREE.CanvasTexture(puffCanvas);
+    this.puffTex = new THREE.CanvasTexture(puffCanvas);
+
+    // Subtle low drifting road dust motes on village lanes during dry weather
+    const rdCount = 75;
+    this.roadDustPos = new Float32Array(rdCount * 3);
+    for (let i = 0; i < rdCount; i++) {
+      this.roadDustPos[i * 3] = (Math.random() - 0.5) * 44;
+      this.roadDustPos[i * 3 + 1] = 0.25 + Math.random() * 1.45;
+      this.roadDustPos[i * 3 + 2] = (Math.random() - 0.5) * 44;
+    }
+    const rdGeo = new THREE.BufferGeometry();
+    rdGeo.setAttribute('position', new THREE.BufferAttribute(this.roadDustPos, 3));
+    this.roadDust = new THREE.Points(
+      rdGeo,
+      new THREE.PointsMaterial({
+        map: this.puffTex,
+        color: '#dfcca8',
+        size: 0.72,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+      }),
+    );
+    this.group.add(this.roadDust);
 
     // Fireflies (jugnu) around village pond & trees at dusk/night
     const fCount = 90;
@@ -89,7 +139,7 @@ export class WeatherSystem {
     this.fireflies = new THREE.Points(
       fGeo,
       new THREE.PointsMaterial({
-        map: puffTex,
+        map: this.puffTex,
         color: '#e9ff70',
         size: 0.65,
         transparent: true,
@@ -116,7 +166,7 @@ export class WeatherSystem {
     this.smokeParticles = new THREE.Points(
       sGeo,
       new THREE.PointsMaterial({
-        map: puffTex,
+        map: this.puffTex,
         color: '#ded7cb',
         size: 2.3,
         transparent: true,
@@ -176,6 +226,9 @@ export class WeatherSystem {
     roadMat: THREE.MeshStandardMaterial,
     galiMat: THREE.MeshStandardMaterial,
     flags: THREE.Mesh[],
+    bulbGlowMat?: THREE.MeshBasicMaterial,
+    season: 'vasant' | 'garmi' | 'barsat' | 'sardi' = 'vasant',
+    onLightning?: () => void,
   ): void {
     // Orbital sun angle (6:00 sunrise east -> 12:00 zenith -> 18:00 sunset west)
     const sunAngle = ((timeOfDay - 6) / 24) * Math.PI * 2;
@@ -193,9 +246,22 @@ export class WeatherSystem {
     horCol.lerp(new THREE.Color('#ff9447'), sunsetFactor * 0.92);
     topCol.lerp(new THREE.Color('#6a4f86'), sunsetFactor * 0.46);
 
-    let cloudCover = 0.24;
+    // Subtle natural seasonal sky/atmosphere character (Vasant, Garmi, Barsat, Sardi)
+    if (season === 'garmi') {
+      horCol.lerp(new THREE.Color('#f2dfc0'), dayFactor * 0.28);
+      topCol.lerp(new THREE.Color('#4a86c9'), dayFactor * 0.18);
+    } else if (season === 'sardi') {
+      horCol.lerp(new THREE.Color('#dce7f2'), dayFactor * 0.32);
+      topCol.lerp(new THREE.Color('#356199'), dayFactor * 0.2);
+    } else if (season === 'barsat') {
+      horCol.lerp(new THREE.Color('#b6c8cf'), dayFactor * 0.24);
+    } else {
+      horCol.lerp(new THREE.Color('#f6e7cb'), dayFactor * 0.12);
+    }
+
+    let cloudCover = season === 'barsat' ? 0.45 : season === 'garmi' ? 0.16 : 0.24;
     let rainAmount = 0;
-    let fogDensity = 0.0020 + nightAmount * 0.0012;
+    let fogDensity = (season === 'sardi' ? 0.0038 : season === 'garmi' ? 0.0026 : 0.0020) + nightAmount * 0.0012;
 
     if (weather === 'badal') {
       cloudCover = 0.82;
@@ -219,9 +285,12 @@ export class WeatherSystem {
       fogDensity = 0.0095;
     }
 
-    // Subtle lightning flash during Barish
+    // Lightning flash during Barish (synced with distant thunder sound!)
     if (weather === 'barish') {
-      if (Math.random() < dt * 0.12) this.lightningFlash = 1.0;
+      if (Math.random() < dt * 0.11 && this.lightningFlash <= 0.05) {
+        this.lightningFlash = 1.0;
+        onLightning?.();
+      }
       this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.8);
     } else {
       this.lightningFlash = 0;
@@ -273,26 +342,33 @@ export class WeatherSystem {
         this.lightningFlash * 2.8;
     }
 
-    // Cool sky fill vs warm rural Bihar earth bounce
-    hemiLight.color.copy(topCol).lerp(new THREE.Color('#d8eaff'), 0.34);
-    hemiLight.groundColor.set(nightAmount > 0.5 ? '#1c1a18' : sunsetFactor > 0.4 ? '#8c6140' : '#6c644b');
-    hemiLight.intensity = THREE.MathUtils.lerp(0.45, 1.08, dayFactor);
+    // Cool sky fill vs warm rural Bihar earth bounce (keeps character faces & courtyards readable even at dawn/dusk!)
+    hemiLight.color.copy(topCol).lerp(new THREE.Color('#e4f0ff'), 0.40);
+    hemiLight.groundColor.set(nightAmount > 0.5 ? '#26221e' : sunsetFactor > 0.35 ? '#a2744e' : '#7b7154');
+    hemiLight.intensity = THREE.MathUtils.lerp(0.56, 1.18, dayFactor) * (weather === 'badal' ? 0.92 : weather === 'barish' ? 0.85 : 1.0);
 
-    // Night window glow & street lights
-    const lampStrength = THREE.MathUtils.clamp((nightAmount - 0.15) * 1.4, 0, 1);
-    windowGlowMat.emissiveIntensity = lampStrength * 1.5;
+    // Night & Kohra window glow & street lights
+    const fogLampBoost = weather === 'kohra' ? 0.42 : weather === 'barish' ? 0.30 : 0.0;
+    const lampStrength = THREE.MathUtils.clamp((nightAmount - 0.12) * 1.45 + fogLampBoost, 0, 1);
+    windowGlowMat.emissiveIntensity = lampStrength * 1.65;
+    if (bulbGlowMat) {
+      bulbGlowMat.color.copy(this.dayBulbCol).lerp(this.warmBulbCol, lampStrength);
+    }
+    scene.environmentIntensity =
+      THREE.MathUtils.lerp(0.12, 0.44, dayFactor) *
+      (weather === 'barish' ? 0.65 : weather === 'badal' ? 0.8 : weather === 'kohra' ? 0.72 : 1.0);
     for (const nl of nightLights) {
-      nl.intensity = lampStrength * 26;
+      nl.intensity = lampStrength * 28;
     }
 
     // Wet glossy rain reflection on Pakki Sadak, Kharanja Galis & Soil!
-    const targetRoadRough = weather === 'barish' ? 0.16 : 0.88;
-    const targetGaliRough = weather === 'barish' ? 0.22 : 0.9;
-    const targetGroundRough = weather === 'barish' ? 0.42 : 0.94;
+    const targetRoadRough = weather === 'barish' ? 0.14 : weather === 'kohra' ? 0.62 : 0.86;
+    const targetGaliRough = weather === 'barish' ? 0.20 : 0.88;
+    const targetGroundRough = weather === 'barish' ? 0.38 : 0.94;
     roadMat.roughness = THREE.MathUtils.lerp(roadMat.roughness, targetRoadRough, dt * 1.5);
-    roadMat.metalness = THREE.MathUtils.lerp(roadMat.metalness, weather === 'barish' ? 0.48 : 0.04, dt * 1.5);
+    roadMat.metalness = THREE.MathUtils.lerp(roadMat.metalness, weather === 'barish' ? 0.54 : 0.05, dt * 1.5);
     galiMat.roughness = THREE.MathUtils.lerp(galiMat.roughness, targetGaliRough, dt * 1.5);
-    galiMat.metalness = THREE.MathUtils.lerp(galiMat.metalness, weather === 'barish' ? 0.36 : 0.03, dt * 1.5);
+    galiMat.metalness = THREE.MathUtils.lerp(galiMat.metalness, weather === 'barish' ? 0.40 : 0.03, dt * 1.5);
     groundMat.roughness = THREE.MathUtils.lerp(groundMat.roughness, targetGroundRough, dt * 1.5);
 
     // Update Rain particles
@@ -306,6 +382,21 @@ export class WeatherSystem {
         }
       }
       this.rainLines.geometry.attributes.position.needsUpdate = true;
+    }
+
+    // Update subtle low village road dust (daytime dry weather & gentle breeze)
+    this.roadDust.visible = weather !== 'barish' && dayFactor > 0.2 && this.effectsScale > 0.2;
+    if (this.roadDust.visible) {
+      const drift = weather === 'aandhi' ? 4.8 : season === 'garmi' ? 1.4 : 0.75;
+      for (let i = 0; i < this.roadDustPos.length / 3; i++) {
+        this.roadDustPos[i * 3] += drift * dt;
+        this.roadDustPos[i * 3 + 1] += Math.sin(elapsed * 0.9 + i) * 0.14 * dt;
+        if (this.roadDustPos[i * 3] - playerX > 22) this.roadDustPos[i * 3] = playerX - 22;
+        if (this.roadDustPos[i * 3] - playerX < -22) this.roadDustPos[i * 3] = playerX + 22;
+        if (this.roadDustPos[i * 3 + 2] - playerZ > 22) this.roadDustPos[i * 3 + 2] = playerZ - 22;
+        if (this.roadDustPos[i * 3 + 2] - playerZ < -22) this.roadDustPos[i * 3 + 2] = playerZ + 22;
+      }
+      this.roadDust.geometry.attributes.position.needsUpdate = true;
     }
 
     // Update Dust particles (Aandhi)

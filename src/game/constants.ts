@@ -206,3 +206,235 @@ export const NPC_BOTTOM_COLORS = [
 ];
 
 export const NPC_SKIN_COLORS = [0x8d5a3b, 0x9c6644, 0x7a4a2e, 0xad7551, 0x6e4228, 0xb57f59];
+
+export const SELL_PRICES: Record<'dhaan' | 'gehun' | 'sarson' | 'makka' | 'milk' | 'eggs', { label: string; price: number }> = {
+  dhaan: { label: 'Dhaan (Paddy)', price: 95 },
+  gehun: { label: 'Gehun (Wheat)', price: 120 },
+  sarson: { label: 'Sarson (Mustard)', price: 135 },
+  makka: { label: 'Makka (Maize)', price: 80 },
+  milk: { label: 'Taaza Doodh (Milk)', price: 32 },
+  eggs: { label: 'Desi Ande (Eggs)', price: 16 },
+};
+
+export const WARDROBE_OUTFITS: Array<{
+  id: string;
+  label: string;
+  hindi: string;
+  stages: LifeStage[];
+  top: string;
+  bottom: string;
+  cost: number;
+}> = [
+  { id: 'default_stage', label: 'Classic Gaon', hindi: 'सादा देसी पोशाक', stages: ['bachpan', 'jawani', 'grihastha', 'budhapa'], top: '#ffffff', bottom: '#ffffff', cost: 0 },
+  { id: 'school_blue', label: 'School Shirt', hindi: 'स्कूल ड्रेस', stages: ['bachpan'], top: '#60a5fa', bottom: '#334155', cost: 0 },
+  { id: 'saffron_kurta', label: 'Kesariya Kurta', hindi: 'केसरिया कुर्ता', stages: ['bachpan', 'jawani', 'grihastha', 'budhapa'], top: '#f59e0b', bottom: '#e5e7eb', cost: 40 },
+  { id: 'emerald_kurta', label: 'Hara Kurta', hindi: 'हरा कुर्ता', stages: ['bachpan', 'jawani', 'grihastha', 'budhapa'], top: '#34d399', bottom: '#f1f5f9', cost: 50 },
+  { id: 'royal_blue', label: 'Neela Kurta', hindi: 'नीला कुर्ता-पाजामा', stages: ['jawani', 'grihastha', 'budhapa'], top: '#3b82f6', bottom: '#cbd5e1', cost: 60 },
+  { id: 'festive_maroon', label: 'Shaadi Maroon', hindi: 'उत्सव शेरवानी रंग', stages: ['jawani', 'grihastha', 'budhapa'], top: '#e11d48', bottom: '#fde68a', cost: 85 },
+  { id: 'white_dhoti', label: 'Shuddh Safed', hindi: 'शुद्ध सफेद धोती-कुर्ता', stages: ['grihastha', 'budhapa'], top: '#f8fafc', bottom: '#f1f5f9', cost: 35 },
+  { id: 'mustard_tunic', label: 'Basanti Poshak', hindi: 'बसंती कुर्ता', stages: ['bachpan', 'jawani', 'grihastha', 'budhapa'], top: '#eab308', bottom: '#475569', cost: 45 },
+];
+
+export const HAIR_COLORS: Array<{ id: string; label: string; hex: string }> = [
+  { id: 'black', label: 'Kaala (Black)', hex: '#e2e2e2' },
+  { id: 'brown', label: 'Bhoora (Brown)', hex: '#9a6b49' },
+  { id: 'salt', label: 'Salt & Pepper', hex: '#b8bec6' },
+  { id: 'silver', label: 'Safed (Silver)', hex: '#f1f5f9' },
+];
+
+export const DAILY_MISSION_POOL: Array<{
+  id: string;
+  title: string;
+  hindiDesc: string;
+  eventKey: string;
+  goal: number;
+  rewardRs: number;
+  rewardXp: number;
+}> = [
+  { id: 'd_feed_animal', title: 'Pashu Sewa', hindiDesc: '2 gaon ke janwaron ko chara/daana ya paani do.', eventKey: 'animal_care', goal: 2, rewardRs: 55, rewardXp: 30 },
+  { id: 'd_talk_villagers', title: 'Gaon Samvad', hindiDesc: '2 gaon walon se namaste/baat karo.', eventKey: 'talk_npc', goal: 2, rewardRs: 50, rewardXp: 28 },
+  { id: 'd_market_buy', title: 'Bazar Kharidari', hindiDesc: 'Chai stall ya Kirana dukan se 1 cheez kharido.', eventKey: 'market_buy', goal: 1, rewardRs: 45, rewardXp: 25 },
+  { id: 'd_farm_help', title: 'Kheti Sahayata', hindiDesc: 'Kisi khet mein plow, sow, water ya harvest karo.', eventKey: 'farm_any', goal: 1, rewardRs: 65, rewardXp: 35 },
+  { id: 'd_visit_landmark', title: 'Gaon Darshan', hindiDesc: 'Mandir, Masjid, Pokhar ya Vidyalaya jao.', eventKey: 'visit_landmark', goal: 1, rewardRs: 40, rewardXp: 25 },
+  { id: 'd_enter_home', title: 'Ghar & Parivar', hindiDesc: 'Kisi ghar/dukan ke andar jakar aaram ya baat karo.', eventKey: 'enter_interior', goal: 1, rewardRs: 40, rewardXp: 24 },
+];
+
+// ─────────────────────────── Phase 7: Vehicles & Transportation ───────────────────────────
+export const VEHICLE_PAINTS: Array<{ id: string; label: string; hex: number; css: string }> = [
+  { id: 'lal', label: 'Lal', hex: 0xb91c1c, css: '#b91c1c' },
+  { id: 'hara', label: 'Hari', hex: 0x1b6b3a, css: '#1b6b3a' },
+  { id: 'safed', label: 'Safed', hex: 0xe8edf2, css: '#e8edf2' },
+  { id: 'peela', label: 'Peela', hex: 0xd99b08, css: '#d99b08' },
+  { id: 'neela', label: 'Neela', hex: 0x1d4ed8, css: '#1d4ed8' },
+  { id: 'kala', label: 'Kala', hex: 0x1e2421, css: '#1e2421' },
+  { id: 'narangi', label: 'Narangi', hex: 0xd95f18, css: '#d95f18' },
+  { id: 'chandi', label: 'Chandi', hex: 0x94a3b8, css: '#94a3b8' },
+];
+
+export const VEHICLE_UPGRADE_COSTS = [60, 120, 200];
+
+export interface VehicleKindSpec {
+  hindiType: string;
+  usesFuel: boolean;
+  maxFuel: number;
+  fuelBurnPerSec: number; // at full speed
+  brakeMult: number;
+  reverseRatio: number;
+  offroadGrip: number; // speed multiplier on soil/grass
+  galiGrip: number;
+  wheelRadius: number;
+  colliderRadius: number;
+  mass: number;
+  seatTop: number;
+  seatZ: number;
+  leanFactor: number;
+  buyPrice: number;
+  plateBg: string;
+}
+
+export const VEHICLE_SPECS: Record<'cycle' | 'bike' | 'auto' | 'tractor' | 'car' | 'pickup', VehicleKindSpec> = {
+  cycle: {
+    hindiType: 'साइकिल (Pedal)',
+    usesFuel: false,
+    maxFuel: 100,
+    fuelBurnPerSec: 0,
+    brakeMult: 2.5,
+    reverseRatio: 0.30,
+    offroadGrip: 0.90,
+    galiGrip: 0.96,
+    wheelRadius: 0.39,
+    colliderRadius: 0.68,
+    mass: 1.0,
+    seatTop: 1.12,
+    seatZ: -0.34,
+    leanFactor: 0.28,
+    buyPrice: 0,
+    plateBg: '#f8fafc',
+  },
+  bike: {
+    hindiType: 'मोटरसाइकिल (2-Wheeler)',
+    usesFuel: true,
+    maxFuel: 100,
+    fuelBurnPerSec: 0.72,
+    brakeMult: 2.4,
+    reverseRatio: 0.25,
+    offroadGrip: 0.84,
+    galiGrip: 0.94,
+    wheelRadius: 0.37,
+    colliderRadius: 0.74,
+    mass: 1.4,
+    seatTop: 0.89,
+    seatZ: -0.30,
+    leanFactor: 0.26,
+    buyPrice: 0,
+    plateBg: '#f8fafc',
+  },
+  auto: {
+    hindiType: 'टेम्पो (3-Wheeler)',
+    usesFuel: true,
+    maxFuel: 100,
+    fuelBurnPerSec: 0.62,
+    brakeMult: 2.1,
+    reverseRatio: 0.34,
+    offroadGrip: 0.76,
+    galiGrip: 0.92,
+    wheelRadius: 0.30,
+    colliderRadius: 1.05,
+    mass: 2.2,
+    seatTop: 0.96,
+    seatZ: 0.34,
+    leanFactor: 0.04,
+    buyPrice: 0,
+    plateBg: '#facc15',
+  },
+  tractor: {
+    hindiType: 'किसान ट्रैक्टर (Heavy)',
+    usesFuel: true,
+    maxFuel: 100,
+    fuelBurnPerSec: 0.88,
+    brakeMult: 1.9,
+    reverseRatio: 0.42,
+    offroadGrip: 1.0,
+    galiGrip: 0.98,
+    wheelRadius: 0.78,
+    colliderRadius: 1.32,
+    mass: 4.5,
+    seatTop: 1.72,
+    seatZ: -0.78,
+    leanFactor: 0.0,
+    buyPrice: 0,
+    plateBg: '#facc15',
+  },
+  car: {
+    hindiType: 'गाड़ी / कार (4-Wheeler)',
+    usesFuel: true,
+    maxFuel: 100,
+    fuelBurnPerSec: 0.82,
+    brakeMult: 2.6,
+    reverseRatio: 0.36,
+    offroadGrip: 0.72,
+    galiGrip: 0.92,
+    wheelRadius: 0.34,
+    colliderRadius: 1.28,
+    mass: 3.2,
+    seatTop: 1.02,
+    seatZ: 0.06,
+    leanFactor: 0.0,
+    buyPrice: 1200,
+    plateBg: '#f8fafc',
+  },
+  pickup: {
+    hindiType: 'छोटा हाथी (Goods Pickup)',
+    usesFuel: true,
+    maxFuel: 100,
+    fuelBurnPerSec: 0.92,
+    brakeMult: 2.0,
+    reverseRatio: 0.34,
+    offroadGrip: 0.88,
+    galiGrip: 0.94,
+    wheelRadius: 0.34,
+    colliderRadius: 1.32,
+    mass: 3.8,
+    seatTop: 1.22,
+    seatZ: 1.00,
+    leanFactor: 0.0,
+    buyPrice: 950,
+    plateBg: '#facc15',
+  },
+};
+
+// Clear existing Main Pakki Sadak roadside placements (zero map edits!)
+export const EXTRA_PLAYER_VEHICLES = [
+  {
+    id: 'veh_car',
+    kind: 'car' as const,
+    name: 'Maruti Car',
+    plate: 'BR-56 C 2027',
+    x: 42,
+    z: 3.3,
+    yaw: Math.PI / 2,
+    speed: 0,
+    maxSpeed: 29,
+    accel: 17,
+    turnRate: 2.2,
+    color: 0xe8edf2,
+    buyPrice: 1200,
+    owned: false,
+  },
+  {
+    id: 'veh_pickup',
+    kind: 'pickup' as const,
+    name: 'Chhota Hathi',
+    plate: 'BR-56 G 4426',
+    x: -42,
+    z: 3.3,
+    yaw: -Math.PI / 2,
+    speed: 0,
+    maxSpeed: 22,
+    accel: 13,
+    turnRate: 1.85,
+    color: 0x1d4ed8,
+    buyPrice: 950,
+    owned: false,
+  },
+];

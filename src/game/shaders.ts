@@ -176,9 +176,10 @@ export function createPokharWater(rx: number, rz: number): {
       varying vec2 vUv;
 
       float wave(vec2 p) {
-        float w = sin(p.x * 1.4 + uTime * 1.8) * 0.5 + 0.5;
-        w += sin(p.y * 1.9 - uTime * 1.4) * 0.5;
-        w += cos((p.x + p.y) * 1.2 + uTime * 2.3) * 0.35;
+        float w = sin(p.x * 1.45 + uTime * 1.65) * 0.45;
+        w += sin(p.y * 1.95 - uTime * 1.35) * 0.42;
+        w += cos((p.x + p.y) * 1.25 + uTime * 2.1) * 0.28;
+        w += sin((p.x * 2.8 - p.y * 2.1) + uTime * 2.6) * 0.14;
         return w;
       }
 
@@ -187,53 +188,64 @@ export function createPokharWater(rx: number, rz: number): {
         float dist = length(centered);
         if (dist > 1.0) discard;
 
-        vec2 p = vWorldPos.xz * 0.38;
-        float eps = 0.08;
+        vec2 p = vWorldPos.xz * 0.42;
+        float eps = 0.075;
         float h0 = wave(p);
         float hx = wave(p + vec2(eps, 0.0));
         float hz = wave(p + vec2(0.0, eps));
-        vec3 normal = normalize(vec3((h0 - hx) * (0.28 + uRainAmount * 0.35), 1.0, (h0 - hz) * (0.28 + uRainAmount * 0.35)));
+        float waveAmp = 0.30 + uRainAmount * 0.38;
+        vec3 normal = normalize(vec3((h0 - hx) * waveAmp, 1.0, (h0 - hz) * waveAmp));
 
         // Raindrop concentric ripples on pond surface
         float ripple = 0.0;
         if (uRainAmount > 0.05) {
-          vec2 cell = floor(vWorldPos.xz * 0.65);
-          vec2 f = fract(vWorldPos.xz * 0.65) - 0.5;
-          float t = fract(uTime * 1.2 + fract(sin(dot(cell, vec2(12.9, 78.2))) * 437.5));
-          float r = abs(length(f) - t * 0.45);
-          ripple = smoothstep(0.05, 0.0, r) * (1.0 - t) * uRainAmount * 0.35;
+          vec2 cell = floor(vWorldPos.xz * 0.7);
+          vec2 f = fract(vWorldPos.xz * 0.7) - 0.5;
+          float t = fract(uTime * 1.35 + fract(sin(dot(cell, vec2(12.9, 78.2))) * 437.5));
+          float r = abs(length(f) - t * 0.46);
+          ripple = smoothstep(0.055, 0.0, r) * (1.0 - t) * uRainAmount * 0.42;
         }
 
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 2.8);
+        float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 2.5);
 
-        // Pond depth tint (authentic rural Bihar pokhar: muddy-olive edge to jade-teal center)
-        vec3 edgeCol = vec3(0.24, 0.34, 0.24);
-        vec3 deepCol = vec3(0.09, 0.28, 0.30);
-        vec3 waterCol = mix(deepCol, edgeCol, smoothstep(0.35, 0.96, dist));
-        waterCol *= (1.0 - uNightAmount * 0.65);
+        // Authentic rural Bihar pokhar depth absorption (warm muddy-olive shallows -> deep emerald-teal center)
+        vec3 shallowCol = vec3(0.28, 0.36, 0.24);
+        vec3 midCol = vec3(0.11, 0.31, 0.29);
+        vec3 deepCol = vec3(0.05, 0.19, 0.24);
+        vec3 waterCol = mix(deepCol, midCol, smoothstep(0.15, 0.65, dist));
+        waterCol = mix(waterCol, shallowCol, smoothstep(0.62, 0.98, dist));
+        // Subtle sunlit shallow caustics dancing near shoreline during daylight
+        float caustic = sin(p.x * 5.2 + uTime * 1.9 + h0 * 2.1) * cos(p.y * 4.8 - uTime * 1.6);
+        float cMask = smoothstep(0.55, 0.92, dist) * (1.0 - smoothstep(0.92, 1.0, dist)) * (1.0 - uNightAmount * 0.9) * (1.0 - uRainAmount * 0.7);
+        waterCol += vec3(0.24, 0.32, 0.22) * max(0.0, caustic) * cMask * 0.45;
+        waterCol *= (1.0 - uNightAmount * 0.68);
 
+        // Dynamic sky + warm horizon + bank foliage reflections
         vec3 reflDir = reflect(-viewDir, normal);
-        vec3 skyRefl = mix(uHorizonColor, uSkyColor, clamp(reflDir.y * 1.8, 0.0, 1.0));
-        // Subtle green foliage reflection along banks
-        vec3 bankRefl = mix(vec3(0.16, 0.26, 0.14), skyRefl, smoothstep(0.95, 0.45, dist));
-        vec3 col = mix(waterCol, bankRefl, clamp(0.3 + fresnel * 0.68, 0.0, 0.92));
+        vec3 skyRefl = mix(uHorizonColor, uSkyColor, clamp(reflDir.y * 1.65, 0.0, 1.0));
+        vec3 bankRefl = mix(vec3(0.14, 0.25, 0.13) * (1.0 - uNightAmount * 0.7), skyRefl, smoothstep(0.96, 0.42, dist));
+        vec3 col = mix(waterCol, bankRefl, clamp(0.28 + fresnel * 0.7, 0.0, 0.93));
 
-        // Sun/moon specular glint path
+        // Subtle animated sun/moon sparkle path across ripples
         vec3 lightDir = uNightAmount > 0.5 ? -normalize(uSunDir) : normalize(uSunDir);
         vec3 halfVec = normalize(lightDir + viewDir);
-        float spec = pow(max(dot(normal, halfVec), 0.0), 64.0) * (1.0 - uRainAmount * 0.65);
-        vec3 glintCol = uNightAmount > 0.5 ? vec3(0.68, 0.8, 1.0) * 0.85 : vec3(1.0, 0.9, 0.65) * 1.35;
-        col += glintCol * spec;
+        float spec = pow(max(dot(normal, halfVec), 0.0), 72.0) * (1.0 - uRainAmount * 0.68);
+        float broadSpec = pow(max(dot(normal, halfVec), 0.0), 16.0) * (1.0 - uRainAmount * 0.6) * 0.22;
+        vec3 glintCol = uNightAmount > 0.5 ? vec3(0.70, 0.83, 1.0) * 0.9 : vec3(1.0, 0.88, 0.60) * 1.45;
+        col += glintCol * (spec + broadSpec);
 
-        // Warm ghat diya reflection shimmer at dusk/night (aligned with expanded POKHAR_CENTER ghat at 60, -38!)
+        // Warm ghat diya reflection shimmer at dusk/night (aligned with POKHAR_CENTER ghat at 60, -38)
         float ghatDist = length(vWorldPos.xz - vec2(60.0, -38.0));
-        float lampRefl = exp(-ghatDist * 0.085) * uNightAmount * (0.55 + 0.2 * sin(uTime * 4.0));
-        col += vec3(1.0, 0.68, 0.26) * lampRefl * 0.55;
+        float lampRefl = exp(-ghatDist * 0.08) * uNightAmount * (0.58 + 0.22 * sin(uTime * 4.2 + p.y * 3.0));
+        col += vec3(1.0, 0.66, 0.24) * lampRefl * 0.62;
 
-        col += vec3(0.85, 0.92, 0.98) * ripple;
+        col += vec3(0.86, 0.93, 0.99) * ripple;
 
-        float alpha = smoothstep(1.0, 0.84, dist) * 0.93;
+        // Soft shoreline foam/edge feathering
+        float edgeWet = smoothstep(0.92, 0.99, dist) * 0.14 * (1.0 - uNightAmount * 0.7);
+        col += vec3(0.76, 0.78, 0.68) * edgeWet;
+        float alpha = smoothstep(1.0, 0.82, dist) * 0.94;
         gl_FragColor = vec4(col, alpha);
       }
     `,

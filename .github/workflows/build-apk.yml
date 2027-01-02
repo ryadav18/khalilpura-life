@@ -59,13 +59,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          NOTES="Direct Android APK download for **Khalilpura: Zindagi v5.0.0** (Arwal, Bihar — PIN 804426). Realistic Humanoid 3D Character (sculpted face, jaw/cheeks/brow, layered hair, eyelids/blink, lips/mustache/beard per age stage, textured handloom cotton kurta, Bihar checkered gamcha, steel kada, fingers/thumb, leather chappals, bamboo lathi with nodes & contact shadow), Smooth Blended Locomotion & Distance-Synced Footsteps (zero foot sliding, breathing idle, pelvis sway, spine counter-twist, turn lean, jump takeoff/air/landing squash & smooth vehicle mount), Damped Third-Person Camera with tree/wall collision & adjustable Camera Sensitivity slider, Upgraded Environment (540m multi-layer cumulus+cirrus sky dome, golden-hour sunrise/sunset lighting, Milky Way stars, fixed Pokhar ghat diya shimmer, bark-textured branching trees, curved ringed palms, instanced grass tufts & shrubs, Bihar roadside Bazar chai kettle/benches/sacks, brick roof parapets, haystacks, feathered radial headlight glow), Authentic Bihar Village Ambience (koel song, crow caw, breeze swells, distant temple bells), and distance-tiered LOD preserving the full 640x640 village and all v4.0.0 features!"
+          NOTES="Direct Android APK download for **Khalilpura: Zindagi v6.0.0 (Version 2.0 — Phases 1-7)** (Arwal, Bihar — PIN 804426, 640x640 village preserved!). Includes: (1) Realistic rigged GLB player characters across all 4 life stages + smooth locomotion & animations; (2) Realistic GLB villagers & advanced NPC AI schedules/dialogues; (3) Upgraded village houses, roads, Pokhar caustics/reflections, lighting, poles, landmarks & seasonal weather FX; (4) 7 rigged village animal GLBs with AI, care cards, feeding/milking/egg collection & sounds; (5) Enterable house/shop interiors, central economy ledger, tabbed Kirana Buy/Sell/Hisab, Daily Missions, wardrobe customization & optional village events; (6) Upgraded sky/dust/weather, 3-bus audio mixer (Bansuri Music, Ambience, SFX) with Mandir/Masjid/Bazar/Pokhar spatial ambience, Shadow/Effects quality settings & Android auto-detect; (7) Phase 7 Vehicles & Transportation: 6 optimized GLB vehicles (Hero Cycle, Splendor Bike, Auto-Rickshaw, Kisan Tractor, Maruti Car, Chhota Hathi Pickup) with wheel spin, steering pivots, cycle pedals, realistic acceleration/braking/reverse/off-road/rain handling, fuel & condition system, Bhagwati Petroleum refuel/repair/shift, 6 AI traffic vehicles following existing roads, Gaon Garage & Showroom (buy, summon, 8 paint colors, 4 upgrades, save persistence), updated driving HUD (gear/fuel/condition/garage) & Android multi-touch controls!"
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest Khalilpura-Life-debug.apk --clobber
-            gh release edit latest --title "Khalilpura: Zindagi v5.0.0 (Android APK)" --notes "$NOTES"
+            gh release edit latest --title "Khalilpura: Zindagi v6.0.0 (Android APK)" --notes "$NOTES"
           else
             gh release create latest Khalilpura-Life-debug.apk \
-              --title "Khalilpura: Zindagi v5.0.0 (Android APK)" \
+              --title "Khalilpura: Zindagi v6.0.0 (Android APK)" \
               --notes "$NOTES" \
               --latest
           fi

@@ -10,7 +10,44 @@ export type CropType = 'dhaan' | 'gehun' | 'sarson' | 'makka';
 
 export type CropStage = 'fallow' | 'plowed' | 'sown' | 'growing' | 'ready';
 
-export type VehicleKind = 'cycle' | 'bike' | 'auto' | 'tractor';
+export type VehicleKind = 'cycle' | 'bike' | 'auto' | 'tractor' | 'car' | 'pickup';
+
+export interface VehicleUpgrades {
+  engine: number; // 0..3
+  brakes: number; // 0..3
+  tank: number;   // 0..3
+  body: number;   // 0..3
+}
+
+export interface VehicleSaveEntry {
+  owned: boolean;
+  color: number;
+  fuel: number;
+  condition: number;
+  x?: number;
+  z?: number;
+  yaw?: number;
+  upgrades: VehicleUpgrades;
+}
+
+export interface VehicleHudItem {
+  id: string;
+  kind: VehicleKind;
+  name: string;
+  hindiType: string;
+  plate: string;
+  owned: boolean;
+  buyPrice: number;
+  color: number;
+  usesFuel: boolean;
+  fuel: number;
+  maxFuel: number;
+  condition: number;
+  maxSpeedKmh: number;
+  upgrades: VehicleUpgrades;
+  isActive: boolean;
+  distM: number;
+}
 
 export type GroundSurface = 'pakki' | 'gali' | 'soil' | 'grass' | 'water' | 'interior';
 
@@ -96,6 +133,19 @@ export interface VehicleDef {
   accel: number;
   turnRate: number;
   color: number;
+  // Phase 7 optional runtime/customization properties
+  usesFuel?: boolean;
+  fuel?: number;
+  maxFuel?: number;
+  condition?: number;
+  wheelRadius?: number;
+  colliderRadius?: number;
+  mass?: number;
+  owned?: boolean;
+  buyPrice?: number;
+  upgrades?: VehicleUpgrades;
+  steerAngle?: number;
+  isAI?: boolean;
 }
 
 export interface InteractableDef {
@@ -127,12 +177,21 @@ export interface InteractableDef {
     | 'upgrade_home'
     | 'door_toggle'
     | 'window_toggle'
-    | 'sparring';
+    | 'sparring'
+    | 'enter_house'
+    | 'enter_shop'
+    | 'interior_exit'
+    | 'interior_bed'
+    | 'interior_chair'
+    | 'interior_kitchen'
+    | 'interior_shopkeeper';
   x: number;
   z: number;
   radius: number;
   plotId?: string;
   vehicleId?: string;
+  interiorId?: string;
+  shopKind?: 'kirana' | 'chai' | 'dukan_manage';
 }
 
 export interface VillagerNPC {
@@ -234,16 +293,82 @@ export interface GameStats {
   stamina: number;
 }
 
+export type AnimalSpecies = 'cow' | 'buffalo' | 'goat' | 'sheep' | 'chicken' | 'rooster' | 'dog';
+
+export type AnimalCareAction = 'feed' | 'water' | 'pet' | 'milk' | 'egg';
+
+export interface AnimalSaveEntry {
+  id: string;
+  hunger: number;
+  thirst: number;
+  happiness: number;
+  lastProductTime: number; // total elapsed game-hours (day * 24 + timeOfDay)
+  eggsAvailable: number;
+}
+
+export interface NearbyAnimalInfo {
+  id: string;
+  name: string;
+  species: AnimalSpecies;
+  hindiSpecies: string;
+  hunger: number;
+  thirst: number;
+  happiness: number;
+  stateLabel: string;
+  canMilk: boolean;
+  eggsAvailable: number;
+  actions: AnimalCareAction[];
+}
+
 export interface Inventory {
   dhaan: number;
   gehun: number;
   sarson: number;
   makka: number;
   milk: number;
+  eggs?: number;
   litti: number;
   sattu: number;
   chaiPackets: number;
   seeds: number;
+}
+
+export interface TransactionEntry {
+  id: number;
+  label: string;
+  amount: number; // +income, -expense
+  category: 'shop' | 'farm' | 'mission' | 'animal' | 'dukan' | 'home' | 'event' | 'wardrobe' | 'vehicle';
+  day: number;
+  time: string;
+}
+
+export interface DailyMissionState {
+  id: string;
+  title: string;
+  hindiDesc: string;
+  eventKey: string;
+  goal: number;
+  progress: number;
+  rewardRs: number;
+  rewardXp: number;
+  completed: boolean;
+}
+
+export interface PlayerOutfit {
+  outfitId: string;
+  hairId: string;
+  ownedOutfits: string[];
+}
+
+export type VillageEventId = 'shaadi' | 'mela' | 'chhath' | 'utsav';
+
+export interface ActiveVillageEvent {
+  id: VillageEventId;
+  title: string;
+  hindiDesc: string;
+  x: number;
+  z: number;
+  remainingSec: number;
 }
 
 export interface SaveData {
@@ -281,6 +406,13 @@ export interface SaveData {
   stats: GameStats;
   inventory: Inventory;
   plots: Array<{ id: string; crop: CropType; stage: CropStage; growth: number; watered: boolean }>;
+  animals?: AnimalSaveEntry[];
+  transactions?: TransactionEntry[];
+  dailyMissions?: DailyMissionState[];
+  dailyMissionDay?: number;
+  missionHistory?: string[];
+  outfit?: PlayerOutfit;
+  vehicles?: Record<string, VehicleSaveEntry>;
   playerPos: { x: number; z: number; yaw: number };
   memories: string[];
   autoWeather: boolean;
@@ -328,11 +460,26 @@ export interface HudSnapshot {
   dandaEquipped: boolean;
   onBicycle: boolean;
   hasBicycle: boolean;
-  activeVehicle: { id: string; kind: VehicleKind; name: string; plate: string; speedKmh: number } | null;
+  activeVehicle: {
+    id: string;
+    kind: VehicleKind;
+    name: string;
+    plate: string;
+    speedKmh: number;
+    fuel: number;
+    maxFuel: number;
+    usesFuel: boolean;
+    condition: number;
+    gear: 'R' | 'N' | 'D';
+    reversing: boolean;
+  } | null;
+  garageVehicles?: VehicleHudItem[];
   boostFuel: number;
   boosting: boolean;
   headlightMode: HeadlightMode;
   inInterior: boolean;
+  inTemplateInterior?: boolean;
+  interiorTitle?: string;
   doorOpen: boolean;
   windowOpen: boolean;
   dukanOpen: boolean;
@@ -350,11 +497,13 @@ export interface HudSnapshot {
   inventory: Inventory;
   nearbyInteract: InteractableDef | null;
   nearbyNpc: VillagerNPC | null;
+  nearbyAnimal?: NearbyAnimalInfo | null;
   nearbyBadmash: { name: string; hp: number; maxHp: number; isBoss?: boolean } | null;
   damageFlash: number;
   blocking: boolean;
   storyCutIn: { level: number; title: string; story: string } | null;
   activeDistress: DistressEvent | null;
+  activeEvent?: ActiveVillageEvent | null;
   busyAction: { label: string; progress: number } | null;
   toast: { id: number; text: string; tone: 'info' | 'good' | 'warn' | 'funny' } | null;
   memories: string[];
@@ -369,6 +518,10 @@ export interface HudSnapshot {
     rewardRs: number;
     waypoint: { x: number; z: number; label: string };
   } | null;
+  dailyMissions?: DailyMissionState[];
+  missionHistory?: string[];
+  transactions?: TransactionEntry[];
+  outfit?: PlayerOutfit;
   missionsDone: number;
   totalMissions: number;
   timeSpeed: number;
@@ -382,6 +535,6 @@ export interface HudSnapshot {
   activeDialogue: { npcName: string; role: string; text: string; friendship: number; seq: number } | null;
   floatingPopups: FloatingPopup[];
   settings: GameSettings;
-  shopMode: 'chai' | 'kirana' | 'dukan_manage' | 'farm_seed' | 'life_panel' | 'map' | 'mausam' | 'missions' | 'settings' | null;
+  shopMode: 'chai' | 'kirana' | 'dukan_manage' | 'farm_seed' | 'life_panel' | 'map' | 'mausam' | 'missions' | 'settings' | 'inventory' | 'wardrobe' | 'events' | 'garage' | 'petrol' | null;
   plots: FarmPlotDef[];
 }

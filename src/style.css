@@ -589,6 +589,84 @@ body,
   color: var(--muted);
 }
 
+/* Phase 4 Contextual Animal Care Card */
+.animal-card {
+  pointer-events: auto;
+  position: fixed;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  width: min(368px, 60vw);
+  background: rgba(24, 34, 18, 0.92);
+  border: 1px solid rgba(250, 204, 21, 0.72);
+  border-radius: 15px;
+  padding: 8px 12px 10px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+}
+
+.ani-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.ani-head strong { color: #fef08a; font-size: 13px; }
+.ani-head span { font-size: 10px; color: #cbd5e1; }
+
+.ani-meters {
+  display: flex;
+  gap: 8px;
+  margin: 5px 0 7px;
+  font-size: 10px;
+  color: #e2e8f0;
+}
+.ani-meter {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ani-track {
+  flex: 1;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.ani-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.2s ease;
+}
+
+.ani-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ani-btn {
+  flex: 1;
+  min-width: 62px;
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  background: rgba(52, 72, 34, 0.95);
+  color: #fff8e7;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 9px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.ani-btn:active { transform: scale(0.96); }
+.ani-btn.ready {
+  background: linear-gradient(135deg, #ca8a04, #ea580c);
+  border-color: #fde047;
+}
+.ani-btn:disabled {
+  opacity: 0.55;
+}
+
 /* Virtual Joystick */
 .joy-zone {
   position: fixed;
@@ -1534,3 +1612,125 @@ body,
     flex-direction: row;
   }
 }
+
+/* ─── Phase 7: Vehicles, Garage & Fuel/Condition HUD ─── */
+.speedo-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.speedo-gear {
+  background: rgba(245, 197, 66, 0.24);
+  border: 1px solid rgba(245, 197, 66, 0.55);
+  color: #fde68a;
+  font-weight: 800;
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+.speedo-gear.rev {
+  background: rgba(248, 113, 113, 0.28);
+  border-color: rgba(248, 113, 113, 0.7);
+  color: #fecaca;
+}
+.speedo-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  opacity: 0.92;
+}
+.speedo-track {
+  width: 44px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+  display: inline-block;
+}
+.speedo-track i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.15s ease;
+}
+.garage-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 58vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.veh-card {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.veh-card.active {
+  border-color: rgba(245, 197, 66, 0.72);
+  background: rgba(245, 197, 66, 0.1);
+}
+.veh-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.veh-card-head strong {
+  font-size: 14px;
+  color: #f8fafc;
+}
+.veh-card-head span {
+  display: block;
+  font-size: 11px;
+  opacity: 0.76;
+}
+.veh-stats-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: #e2e8f0;
+}
+.paint-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.paint-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 99px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  padding: 0;
+}
+.paint-dot.active {
+  border-color: #fde047;
+  transform: scale(1.12);
+  box-shadow: 0 0 8px rgba(253, 224, 71, 0.6);
+}
+.upg-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.veh-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.veh-actions .mini-btn {
+  flex: 1;
+  min-width: 72px;
+  text-align: center;
+}
+

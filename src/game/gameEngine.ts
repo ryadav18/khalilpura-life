@@ -3,22 +3,36 @@ import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import {
   CHAI_MENU,
   CROP_META,
+  DAILY_MISSION_POOL,
+  EXTRA_PLAYER_VEHICLES,
   getLifeStage,
+  HAIR_COLORS,
   KIRANA_ITEMS,
   LIFE_STAGE_META,
   PLAYER_HOME_POS,
+  SELL_PRICES,
+  VEHICLE_PAINTS,
+  VEHICLE_SPECS,
+  VEHICLE_UPGRADE_COSTS,
+  WARDROBE_OUTFITS,
   WEATHER_META,
 } from './constants';
+import { AnimalSystem } from './animalSystem';
 import { VillageAudio } from './audio';
+import { EconomyManager } from './economyManager';
+import { InteriorManager } from './interiorManager';
 import { STORY_MISSIONS } from './missions';
 import { NPCSystem } from './npcSystem';
 import { PlayerController } from './playerController';
 import { createSkyDome } from './shaders';
 import { clearSave, loadSave, writeSave } from './storage';
 import { createTextureBundle } from './textures';
+import { TrafficSystem } from './trafficSystem';
+import { VehicleModelLoader, type VehicleVisualHandle } from './vehicleModelLoader';
 import {
   COLOR_PRESETS,
   DEFAULT_SETTINGS,
+  detectRecommendedSettings,
   FPS_PRESETS,
   GRAPHICS_PRESETS,
   type ButtonLayoutItem,
@@ -27,7 +41,9 @@ import {
   type HeadlightMode,
 } from './settings';
 import type {
+  AnimalCareAction,
   CropType,
+  DailyMissionState,
   DistressEvent,
   FloatingPopup,
   GroundSurface,
@@ -35,9 +51,14 @@ import type {
   InteractableDef,
   SaveData,
   VehicleDef,
+  VehicleHudItem,
+  VehicleSaveEntry,
+  VehicleUpgrades,
+  VillageEventId,
   WeatherType,
 } from './types';
-import { buildKhalilpuraScene, type BuiltVillage } from './villageBuilder';
+import { buildKhalilpuraScene, buildVehicleMesh, type BuiltVillage } from './villageBuilder';
+import { VILLAGE_EVENT_CATALOG, VillageEventManager } from './villageEvents';
 import { WeatherSystem } from './weatherSystem';
 import { generateKhalilpuraWorld, type WorldData } from './worldData';
 
@@ -54,7 +75,15 @@ export class GameEngine {
   private skyUniforms: Record<string, THREE.IUniform>;
   private village: BuiltVillage;
   private npcs: NPCSystem;
+  private animals: AnimalSystem;
+  private vehicleLoader!: VehicleModelLoader;
+  private vehicleHandles = new Map<string, VehicleVisualHandle>();
+  private traffic!: TrafficSystem;
+  private fuelEmptyToastCd = 0;
   private weatherSys: WeatherSystem;
+  private economy = new EconomyManager();
+  private interiors = new InteriorManager();
+  private events = new VillageEventManager();
   private player: PlayerController;
   public readonly audio = new VillageAudio();
 
@@ -90,6 +119,7 @@ export class GameEngine {
   private dialogueSeq = 0;
   private settings: GameSettings = { ...DEFAULT_SETTINGS, buttonLayout: {} };
   private vehSpotLight: THREE.SpotLight;
+  private envRT: THREE.WebGLRenderTarget | null = null;
 
   // Input state (multi-touch independent!)
   public inputX = 0;
@@ -119,12 +149,15 @@ export class GameEngine {
     this.world = generateKhalilpuraWorld();
     const loaded = loadSave();
     this.state = loaded ? this.migrateSave(loaded) : this.createFreshState(1, 'Raju Yadav');
+    const autoRec = !loaded?.settings ? detectRecommendedSettings() : {};
     this.settings = {
       ...DEFAULT_SETTINGS,
+      ...autoRec,
       ...(this.state.settings || {}),
       buttonLayout: { ...(this.state.settings?.buttonLayout || {}) },
     };
     this.audio.setMuted(this.state.muted);
+    this.audio.setVolumes(this.settings.musicVolume, this.settings.ambienceVolume, this.settings.sfxVolume);
     this.audio.setSpeechEnabled(this.state.speechEnabled);
     this.syncPlotsFromSave();
 
@@ -137,6 +170,36 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
+    // Lightweight procedural sky-gradient PMREM for subtle reflections on chrome bikes, glass, tin roofs & wet roads
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    const envGeo = new THREE.SphereGeometry(12, 16, 10);
+    const envPos = envGeo.attributes.position as THREE.BufferAttribute;
+    const envColors = new Float32Array(envPos.count * 3);
+    const cZenith = new THREE.Color('#6ba6e8');
+    const cHorizon = new THREE.Color('#dce9f7');
+    const cGround = new THREE.Color('#7a6b4e');
+    const cTmp = new THREE.Color();
+    for (let i = 0; i < envPos.count; i++) {
+      const ny = envPos.getY(i) / 12;
+      if (ny >= 0) {
+        cTmp.copy(cHorizon).lerp(cZenith, Math.pow(ny, 0.7));
+      } else {
+        cTmp.copy(cHorizon).lerp(cGround, Math.min(1, -ny * 1.4));
+      }
+      envColors[i * 3] = cTmp.r;
+      envColors[i * 3 + 1] = cTmp.g;
+      envColors[i * 3 + 2] = cTmp.b;
+    }
+    envGeo.setAttribute('color', new THREE.BufferAttribute(envColors, 3));
+    const envMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide });
+    envScene.add(new THREE.Mesh(envGeo, envMat));
+    this.envRT = pmrem.fromScene(envScene, 0.04);
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.42;
+    envGeo.dispose();
+    envMat.dispose();
+    pmrem.dispose();
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 620);
 
     // Dynamic headlight SpotLight attached to active vehicle!
@@ -176,8 +239,19 @@ export class GameEngine {
     this.npcs = new NPCSystem(this.world.npcSeeds, this.world.badmashSeeds);
     this.scene.add(this.npcs.group);
 
+    this.animals = new AnimalSystem(this.world, Math.min(4, this.renderer.capabilities.getMaxAnisotropy()));
+    this.animals.importSave(this.state.animals);
+    this.scene.add(this.animals.group);
+
     this.weatherSys = new WeatherSystem(this.village.smokeSources);
     this.scene.add(this.weatherSys.group);
+
+    this.scene.add(this.interiors.group);
+    this.scene.add(this.events.group);
+    this.economy.seedSeq(this.state.transactions);
+    this.ensureDailyMissions();
+    this.registerEnterableDoors();
+    this.initVehiclesAndTraffic(tex.headlightGlowMap);
 
     // Pooled 3D impact dust & spark burst particles
     const puffGeo = new THREE.SphereGeometry(0.12, 6, 5);
@@ -192,9 +266,15 @@ export class GameEngine {
     }
     this.scene.add(this.dustGroup);
 
-    this.player = new PlayerController(this.state.playerPos.x, this.state.playerPos.z);
+    this.player = new PlayerController(
+      this.state.playerPos.x,
+      this.state.playerPos.z,
+      getLifeStage(this.state.ageYears),
+      Math.min(4, this.renderer.capabilities.getMaxAnisotropy()),
+    );
     this.player.yaw = this.state.playerPos.yaw;
     this.player.camYaw = this.state.playerPos.yaw + Math.PI;
+    this.applySavedOutfit();
     this.scene.add(this.player.group);
 
     // Point waypoint to active story mission automatically!
@@ -209,15 +289,87 @@ export class GameEngine {
     this.rafId = requestAnimationFrame(this.loop);
   }
 
+  private registerEnterableDoors(): void {
+    // Pick 4 distinct existing village houses (different tolas, never moving exteriors or Apna Ghar!)
+    const picked = new Set<string>();
+    const candidates = this.world.houses.filter((h) => !h.isPlayerHome && h.style !== 'dukan_front');
+    let added = 0;
+    for (const h of candidates) {
+      if (added >= 4) break;
+      if (picked.has(h.tola)) continue;
+      picked.add(h.tola);
+      const dx = Math.sin(h.rotation) * (h.d / 2 + 1.0);
+      const dz = Math.cos(h.rotation) * (h.d / 2 + 1.0);
+      this.world.interactables.push({
+        id: `enter_house_${h.id}`,
+        label: `Andar Jao: ${h.ownerName.split(' ')[0]} ka Ghar`,
+        sublabel: `${h.tola} • Reusable Interior`,
+        icon: 'home',
+        kind: 'enter_house',
+        x: h.x + dx,
+        z: h.z + dz,
+        radius: 3.1,
+        interiorId: h.id,
+      });
+      added++;
+    }
+    // Add enterable shop doorway triggers beside existing Bazar & Apni Dukan!
+    this.world.interactables.push(
+      { id: 'enter_shop_kirana', label: 'Kisan Kirana (Andar)', sublabel: 'Dukan mein jakar kharido/becho', icon: 'shop', kind: 'enter_shop', x: 26.8, z: 12.2, radius: 2.8, interiorId: 'shop_kirana', shopKind: 'kirana' },
+      { id: 'enter_shop_chai', label: 'Chai Stall (Andar)', sublabel: 'Dukan ke andar chai & gupshup', icon: 'chai', kind: 'enter_shop', x: 14.2, z: 12.2, radius: 2.8, interiorId: 'shop_chai', shopKind: 'chai' },
+      { id: 'enter_shop_mydukan', label: 'Apni Dukan (Andar)', sublabel: 'Counter sambhalo aur hisab dekho', icon: 'store', kind: 'enter_shop', x: 20, z: -7.4, radius: 2.6, interiorId: 'shop_mydukan', shopKind: 'dukan_manage' },
+    );
+  }
+
+  private ensureDailyMissions(): void {
+    if (this.state.dailyMissionDay === this.state.day && this.state.dailyMissions && this.state.dailyMissions.length > 0) {
+      return;
+    }
+    const startIdx = ((this.state.day - 1) * 3) % DAILY_MISSION_POOL.length;
+    const picked: DailyMissionState[] = [];
+    for (let i = 0; i < 3; i++) {
+      const def = DAILY_MISSION_POOL[(startIdx + i) % DAILY_MISSION_POOL.length];
+      picked.push({ ...def, progress: 0, completed: false });
+    }
+    this.state.dailyMissions = picked;
+    this.state.dailyMissionDay = this.state.day;
+  }
+
+  private applySavedOutfit(): void {
+    const out = this.state.outfit;
+    if (!out) return;
+    const oDef = WARDROBE_OUTFITS.find((o) => o.id === out.outfitId) ?? WARDROBE_OUTFITS[0];
+    const hDef = HAIR_COLORS.find((h) => h.id === out.hairId) ?? HAIR_COLORS[0];
+    this.player.setOutfit(oDef.top, oDef.bottom, hDef.hex);
+  }
+
+  private getEffectiveSeason(): 'vasant' | 'garmi' | 'barsat' | 'sardi' {
+    if (this.settings.season && this.settings.season !== 'auto') return this.settings.season;
+    const order: Array<'vasant' | 'garmi' | 'barsat' | 'sardi'> = ['vasant', 'garmi', 'barsat', 'sardi'];
+    return order[Math.floor((this.state.day - 1) / 2) % 4];
+  }
+
+  public applyAutoSettings(): void {
+    const rec = detectRecommendedSettings();
+    const target: Partial<GameSettings> = Object.keys(rec).length > 0
+      ? rec
+      : { graphicsMode: 'balanced', shadowQuality: 'medium', effectsQuality: 'medium', fpsMode: 'ultra' };
+    this.updateSettings(target);
+    this.showToast(`Auto-detect applied: ${GRAPHICS_PRESETS[this.settings.graphicsMode].label}`, 'info');
+  }
+
   public applySettings(): void {
     const g = GRAPHICS_PRESETS[this.settings.graphicsMode];
     const c = COLOR_PRESETS[this.settings.colorMode];
     const dpr = window.devicePixelRatio || 1;
     this.renderer.setPixelRatio(Math.min(dpr, g.pixelRatioCap));
-    this.renderer.shadowMap.enabled = g.shadows;
-    this.sunLight.castShadow = g.shadows;
-    if (this.sunLight.shadow.mapSize.x !== g.shadowSize) {
-      this.sunLight.shadow.mapSize.set(g.shadowSize, g.shadowSize);
+    const sq = this.settings.shadowQuality ?? (g.shadows ? 'medium' : 'off');
+    const shadowsOn = sq !== 'off' && g.shadows;
+    const shadowRes = sq === 'low' ? 512 : sq === 'high' ? 2048 : sq === 'medium' ? 1024 : g.shadowSize;
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.sunLight.castShadow = shadowsOn;
+    if (this.sunLight.shadow.mapSize.x !== shadowRes) {
+      this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
     }
@@ -230,8 +382,12 @@ export class GameEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.toneMappingExposure = g.exposureBoost * c.exposure;
     this.canvasEl.style.filter = c.cssFilter;
-    this.weatherSys.setRainCap(g.rainCount);
+    const eq = this.settings.effectsQuality ?? 'high';
+    const fxScale = eq === 'low' ? 0.45 : eq === 'medium' ? 0.72 : 1.0;
+    this.weatherSys.setRainCap(Math.round(g.rainCount * fxScale));
+    this.weatherSys.setEffectsQuality(eq);
     this.npcs.setHeroRigCap(g.heroRigs);
+    this.audio.setVolumes(this.settings.musicVolume ?? 0.35, this.settings.ambienceVolume ?? 0.75, this.settings.sfxVolume ?? 0.85);
   }
 
   public updateSettings(patch: Partial<GameSettings>): void {
@@ -308,6 +464,12 @@ export class GameEngine {
       currentMissionIdx: Math.min(Math.max(0, s.currentMissionIdx ?? 0), STORY_MISSIONS.length),
       missionProgress: s.missionProgress ?? 0,
       completedMissions: s.completedMissions ?? [],
+      animals: s.animals ?? [],
+      transactions: s.transactions ?? [],
+      dailyMissions: s.dailyMissions ?? [],
+      dailyMissionDay: s.dailyMissionDay ?? 0,
+      missionHistory: s.missionHistory ?? [],
+      outfit: s.outfit ?? { outfitId: 'default_stage', hairId: 'black', ownedOutfits: ['default_stage', 'school_blue'] },
       settings: {
         ...DEFAULT_SETTINGS,
         ...(s.settings || {}),
@@ -366,6 +528,7 @@ export class GameEngine {
         sarson: 1,
         makka: 0,
         milk: 1,
+        eggs: 0,
         litti: 2,
         sattu: 2,
         chaiPackets: 8,
@@ -378,6 +541,7 @@ export class GameEngine {
         growth: p.growth,
         watered: p.watered,
       })),
+      animals: [],
       playerPos: { x: PLAYER_HOME_POS.x, z: PLAYER_HOME_POS.z - 8.2, yaw: Math.PI },
       memories: ['Khalilpura v3.0 mein naya safar shuru hua (PIN 804426, Arwal, Bihar)!'],
       autoWeather: true,
@@ -450,6 +614,17 @@ export class GameEngine {
       this.damageFlash = 0;
       this.village.updateHouseLevel(1);
       this.updateDukanSign();
+      this.events.stop();
+      if (this.interiors.isInside()) {
+        this.interiors.exit();
+        this.player.templateBounds = null;
+        this.player.y = 0;
+        this.player.snapCamera();
+      }
+      this.ensureDailyMissions();
+      this.hydrateVehiclesFromSave();
+      this.player.applyStage(getLifeStage(this.state.ageYears));
+      this.applySavedOutfit();
       this.lifeComplete = false;
       const m0 = STORY_MISSIONS[0];
       if (m0) this.setWaypoint(m0.waypoint.x, m0.waypoint.z, m0.waypoint.label, true);
@@ -491,13 +666,41 @@ export class GameEngine {
   }
 
   private checkMissionEvent(eventKey: string): void {
+    // 1) Progress matching Daily Missions (always active alongside Story Chapters!)
+    if (this.state.dailyMissions) {
+      for (const dm of this.state.dailyMissions) {
+        if (dm.completed) continue;
+        const matches =
+          dm.eventKey === eventKey ||
+          (dm.eventKey === 'market_buy' && (eventKey === 'chai_buy' || eventKey === 'kirana_buy')) ||
+          (dm.eventKey === 'farm_any' && (eventKey === 'farm_plow' || eventKey === 'farm_sow' || eventKey === 'farm_water' || eventKey === 'harvest')) ||
+          (dm.eventKey === 'visit_landmark' && (eventKey === 'pray' || eventKey === 'school_or_cricket' || eventKey === 'landmark_visit'));
+        if (!matches) continue;
+        dm.progress++;
+        if (dm.progress >= dm.goal) {
+          dm.completed = true;
+          this.economy.credit(this.state, dm.rewardRs, `Daily: ${dm.title}`, 'mission', this.formatTime(this.state.timeOfDay));
+          this.gainXp(dm.rewardXp);
+          this.state.missionHistory = this.state.missionHistory ?? [];
+          this.state.missionHistory.unshift(`Din ${this.state.day}: ${dm.title} (+₹${dm.rewardRs})`);
+          if (this.state.missionHistory.length > 30) this.state.missionHistory.length = 30;
+          this.audio.playMissionUp();
+          this.showToast(`Daily Mission Poora: ${dm.title}! +₹${dm.rewardRs}`, 'good');
+        }
+      }
+    }
+
+    // 2) Story Chapter progression
     const m = STORY_MISSIONS[this.state.currentMissionIdx];
     if (!m || m.eventKey !== eventKey) return;
     this.state.missionProgress++;
     if (this.state.missionProgress >= m.goal) {
       this.state.completedMissions.push(m.id);
-      this.state.rupees += m.rewardRs;
+      this.economy.credit(this.state, m.rewardRs, `Chapter L${m.level}: ${m.title}`, 'mission', this.formatTime(this.state.timeOfDay));
       this.gainXp(m.rewardXp);
+      this.state.missionHistory = this.state.missionHistory ?? [];
+      this.state.missionHistory.unshift(`L${m.level} ${m.title} (+₹${m.rewardRs})`);
+      if (this.state.missionHistory.length > 30) this.state.missionHistory.length = 30;
       this.state.missionProgress = 0;
       this.state.currentMissionIdx++;
       this.audio.playMissionUp();
@@ -589,6 +792,7 @@ export class GameEngine {
   public closeDialogue(): void {
     this.activeDialogue = null;
     this.player.talking = false;
+    this.npcs.endConversation();
     this.audio.stopSpeech();
     this.emitHud();
   }
@@ -798,6 +1002,298 @@ export class GameEngine {
   }
 
   // VEHICLE Controls (Hero Cycle, Splendor Bike, Auto BR-56, Tractor!)
+  private vehicleDefaults = new Map<string, { x: number; z: number; yaw: number; color: number }>();
+
+  private initVehiclesAndTraffic(headlightGlowMap?: THREE.Texture): void {
+    // Add the 2 new parked village vehicles (Maruti Car & Chhota Hathi Pickup) on clear existing Pakki Sadak shoulders
+    for (const ev of EXTRA_PLAYER_VEHICLES) {
+      if (!this.world.vehicles.some((x) => x.id === ev.id)) {
+        const vDef: VehicleDef = {
+          id: ev.id,
+          kind: ev.kind,
+          name: ev.name,
+          plate: ev.plate,
+          x: ev.x,
+          z: ev.z,
+          yaw: ev.yaw,
+          speed: 0,
+          maxSpeed: ev.maxSpeed,
+          accel: ev.accel,
+          turnRate: ev.turnRate,
+          color: ev.color,
+          owned: ev.owned,
+          buyPrice: ev.buyPrice,
+        };
+        this.world.vehicles.push(vDef);
+        const fb = buildVehicleMesh(vDef, headlightGlowMap);
+        fb.position.set(vDef.x, 0, vDef.z);
+        fb.rotation.y = vDef.yaw;
+        this.village.root.add(fb);
+        this.village.vehicleMeshes.set(vDef.id, fb);
+      }
+    }
+
+    for (const v of this.world.vehicles) {
+      if (!this.vehicleDefaults.has(v.id)) {
+        this.vehicleDefaults.set(v.id, { x: v.x, z: v.z, yaw: v.yaw, color: v.color });
+      }
+    }
+
+    // Initialize specs & hydrate saved customization / ownership / fuel / condition / position
+    this.hydrateVehiclesFromSave();
+
+    // Shared GLB loader + async upgrade of all 6 player vehicles (with fallback mesh kept until ready!)
+    this.vehicleLoader = new VehicleModelLoader(headlightGlowMap);
+    for (const v of this.world.vehicles) {
+      void this.vehicleLoader.instantiate(v.kind, v.color, v.plate, true).then((handle) => {
+        if (!handle) return;
+        const oldGroup = this.village.vehicleMeshes.get(v.id);
+        if (oldGroup) {
+          this.village.root.remove(oldGroup);
+        }
+        handle.root.position.set(v.x, 0, v.z);
+        handle.root.rotation.y = v.yaw;
+        this.village.root.add(handle.root);
+        this.village.vehicleMeshes.set(v.id, handle.root);
+        this.vehicleHandles.set(v.id, handle);
+      });
+    }
+
+    // Lightweight AI traffic fleet strictly following existing road lanes
+    this.traffic = new TrafficSystem(this.scene, this.vehicleLoader);
+  }
+
+  private hydrateVehiclesFromSave(): void {
+    const savedMap = this.state.vehicles || {};
+    for (const v of this.world.vehicles) {
+      const spec = VEHICLE_SPECS[v.kind];
+      const saved = savedMap[v.id];
+      const def = this.vehicleDefaults.get(v.id);
+      v.usesFuel = spec.usesFuel;
+      v.maxFuel = spec.maxFuel;
+      v.wheelRadius = spec.wheelRadius;
+      v.colliderRadius = spec.colliderRadius;
+      v.mass = spec.mass;
+      v.buyPrice = spec.buyPrice;
+      v.owned = saved ? saved.owned : spec.buyPrice === 0;
+      v.fuel = saved ? Math.max(0, Math.min(spec.maxFuel, saved.fuel)) : spec.maxFuel;
+      v.condition = saved ? Math.max(5, Math.min(100, saved.condition)) : 100;
+      v.color = saved?.color ?? def?.color ?? v.color;
+      v.speed = 0;
+      v.upgrades = saved?.upgrades
+        ? { engine: saved.upgrades.engine || 0, brakes: saved.upgrades.brakes || 0, tank: saved.upgrades.tank || 0, body: saved.upgrades.body || 0 }
+        : { engine: 0, brakes: 0, tank: 0, body: 0 };
+      if (saved && saved.x !== undefined && saved.z !== undefined) {
+        v.x = saved.x;
+        v.z = saved.z;
+        v.yaw = saved.yaw ?? v.yaw;
+      } else if (def) {
+        v.x = def.x;
+        v.z = def.z;
+        v.yaw = def.yaw;
+      }
+      const vm = this.village.vehicleMeshes.get(v.id);
+      if (vm) {
+        vm.position.set(v.x, 0, v.z);
+        vm.rotation.y = v.yaw;
+      }
+      this.vehicleHandles.get(v.id)?.setPaint(v.color);
+    }
+  }
+
+  private exportVehiclesToSave(): Record<string, VehicleSaveEntry> {
+    const out: Record<string, VehicleSaveEntry> = {};
+    for (const v of this.world.vehicles) {
+      out[v.id] = {
+        owned: v.owned ?? true,
+        color: v.color,
+        fuel: Math.round((v.fuel ?? 100) * 10) / 10,
+        condition: Math.round((v.condition ?? 100) * 10) / 10,
+        x: Math.round(v.x * 100) / 100,
+        z: Math.round(v.z * 100) / 100,
+        yaw: Math.round(v.yaw * 1000) / 1000,
+        upgrades: { ...(v.upgrades ?? { engine: 0, brakes: 0, tank: 0, body: 0 }) },
+      };
+    }
+    return out;
+  }
+
+  public getGarageVehicles(): VehicleHudItem[] {
+    return this.world.vehicles.map((v) => {
+      const spec = VEHICLE_SPECS[v.kind];
+      const upg = v.upgrades ?? { engine: 0, brakes: 0, tank: 0, body: 0 };
+      return {
+        id: v.id,
+        kind: v.kind,
+        name: v.name,
+        hindiType: spec.hindiType,
+        plate: v.plate,
+        owned: v.owned ?? spec.buyPrice === 0,
+        buyPrice: spec.buyPrice,
+        color: v.color,
+        usesFuel: v.usesFuel ?? spec.usesFuel,
+        fuel: Math.round(v.fuel ?? spec.maxFuel),
+        maxFuel: v.maxFuel ?? spec.maxFuel,
+        condition: Math.round(v.condition ?? 100),
+        maxSpeedKmh: Math.round(v.maxSpeed * (1 + upg.engine * 0.12) * 3.1),
+        upgrades: { ...upg },
+        isActive: this.player.activeVehicle?.id === v.id,
+        distM: Math.round(Math.hypot(v.x - this.player.x, v.z - this.player.z)),
+      };
+    });
+  }
+
+  public buyVehicle(id: string): void {
+    const v = this.world.vehicles.find((x) => x.id === id);
+    if (!v || v.owned) return;
+    const price = v.buyPrice ?? VEHICLE_SPECS[v.kind].buyPrice;
+    if (!this.economy.spend(this.state, price, `${v.name} kharidi`, 'vehicle', this.formatTime(this.state.timeOfDay))) {
+      this.showToast(`₹${price} chahiye ${v.name} kharidne ke liye!`, 'warn');
+      return;
+    }
+    v.owned = true;
+    v.fuel = v.maxFuel ?? 100;
+    v.condition = 100;
+    this.audio.playCollectChime();
+    this.gainXp(60);
+    this.showToast(`Badhai ho! ${v.name} (${v.plate}) ab aapki hai!`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public summonAndDriveVehicle(id: string): void {
+    const v = this.world.vehicles.find((x) => x.id === id);
+    if (!v) return;
+    if (!v.owned) {
+      this.showToast(`Pehle ${v.name} kharido (₹${v.buyPrice ?? 0})!`, 'warn');
+      return;
+    }
+    if (this.interiors.isInside()) this.exitTemplateInterior();
+    const safe = this.player.findSafeExitPos(
+      { ...v, x: this.player.x, z: this.player.z, yaw: this.player.yaw },
+      this.world,
+      this.state.doorOpen,
+    );
+    v.x = safe.x;
+    v.z = safe.z;
+    v.yaw = this.player.yaw;
+    v.speed = 0;
+    const vm = this.village.vehicleMeshes.get(v.id);
+    if (vm) {
+      vm.position.set(v.x, 0, v.z);
+      vm.rotation.y = v.yaw;
+    }
+    this.player.activeVehicle = v;
+    this.player.x = v.x;
+    this.player.z = v.z;
+    this.player.blocking = false;
+    this.shopMode = null;
+    this.audio.playHorn(v.kind);
+    this.showToast(`${v.name} ready! Drive safely.`, 'good');
+    this.checkMissionEvent('drive_vehicle');
+    this.persist();
+    this.emitHud();
+  }
+
+  public paintVehicle(id: string, hex: number): void {
+    const v = this.world.vehicles.find((x) => x.id === id);
+    if (!v || !v.owned) return;
+    const paintName = VEHICLE_PAINTS.find((p) => p.hex === hex)?.label ?? 'Naya Rang';
+    if (!this.economy.spend(this.state, 25, `${v.name} paint (${paintName})`, 'vehicle', this.formatTime(this.state.timeOfDay))) {
+      this.showToast('Paint ke liye ₹25 chahiye!', 'warn');
+      return;
+    }
+    v.color = hex;
+    this.vehicleHandles.get(v.id)?.setPaint(hex);
+    this.audio.playActionPop();
+    this.showToast(`${v.name} ka rang badla: ${paintName}!`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public upgradeVehicle(id: string, stat: keyof VehicleUpgrades): void {
+    const v = this.world.vehicles.find((x) => x.id === id);
+    if (!v || !v.owned) return;
+    if (!v.upgrades) v.upgrades = { engine: 0, brakes: 0, tank: 0, body: 0 };
+    const curLvl = v.upgrades[stat] || 0;
+    if (curLvl >= 3) {
+      this.showToast('Max upgrade (Level 3) ho chuka hai!', 'info');
+      return;
+    }
+    const cost = VEHICLE_UPGRADE_COSTS[curLvl] ?? 200;
+    if (!this.economy.spend(this.state, cost, `${v.name} ${stat} L${curLvl + 1}`, 'vehicle', this.formatTime(this.state.timeOfDay))) {
+      this.showToast(`Upgrade ke liye ₹${cost} chahiye!`, 'warn');
+      return;
+    }
+    v.upgrades[stat] = curLvl + 1;
+    this.audio.playRepair();
+    this.gainXp(25);
+    this.showToast(`${v.name}: ${stat.toUpperCase()} Level ${curLvl + 1} upgraded!`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public refuelVehicle(id: string, full: boolean): void {
+    const v = this.world.vehicles.find((x) => x.id === id);
+    if (!v || !v.owned) return;
+    const spec = VEHICLE_SPECS[v.kind];
+    if (!spec.usesFuel) {
+      this.showToast('Hero Cycle ko petrol nahi chahiye!', 'info');
+      return;
+    }
+    const maxF = v.maxFuel ?? spec.maxFuel;
+    const curF = v.fuel ?? maxF;
+    if (curF >= maxF - 1) {
+      this.showToast(`${v.name} ki tanki pehle se full hai!`, 'info');
+      return;
+    }
+    const addAmt = full ? maxF - curF : Math.min(35, maxF - curF);
+    const cost = full ? Math.max(20, Math.round(addAmt * 0.9)) : 40;
+    if (!this.economy.spend(this.state, cost, full ? `${v.name} full tank` : `${v.name} jerrycan`, 'vehicle', this.formatTime(this.state.timeOfDay))) {
+      this.showToast(`Fuel ke liye ₹${cost} chahiye!`, 'warn');
+      return;
+    }
+    v.fuel = Math.min(maxF, curF + addAmt);
+    this.audio.playRefuel();
+    this.showToast(`${v.name} fuel: ${Math.round(v.fuel)}% (-₹${cost})`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public repairVehicle(id: string): void {
+    const v = this.world.vehicles.find((x) => x.id === id);
+    if (!v || !v.owned) return;
+    const curC = v.condition ?? 100;
+    if (curC >= 99) {
+      this.showToast(`${v.name} bilkul fit hai (100%)!`, 'info');
+      return;
+    }
+    const cost = Math.max(20, Math.round((100 - curC) * 0.7));
+    if (!this.economy.spend(this.state, cost, `${v.name} repair`, 'vehicle', this.formatTime(this.state.timeOfDay))) {
+      this.showToast(`Repair ke liye ₹${cost} chahiye!`, 'warn');
+      return;
+    }
+    v.condition = 100;
+    this.audio.playRepair();
+    this.showToast(`${v.name} mechanic repair done (100% Fit, -₹${cost})!`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public petrolShiftJob(): void {
+    this.shopMode = null;
+    this.runBusy('Bhagwati Petroleum (NH Link) delivery shift...', 2.2, () => {
+      const wage = this.state.ageYears < 16 ? 50 : 95;
+      this.economy.credit(this.state, wage, 'Bhagwati Petroleum shift', 'shop', this.formatTime(this.state.timeOfDay));
+      this.gainXp(22);
+      this.state.stats.energy -= 18;
+      this.audio.playCoin();
+      this.clampStats();
+      this.showToast(`Kamai ho gayi! +₹${wage} (Bhagwati Petroleum)`, 'good');
+      this.persist();
+    });
+  }
+
   public findNearestVehicle(maxDist = 4.6): VehicleDef | null {
     let best: VehicleDef | null = null;
     let bestD = maxDist;
@@ -816,15 +1312,17 @@ export class GameEngine {
     if (this.player.activeVehicle) {
       const v = this.player.activeVehicle;
       v.speed = 0;
-      this.player.x = v.x + Math.cos(v.yaw) * 1.45;
-      this.player.z = v.z - Math.sin(v.yaw) * 1.45;
+      const safe = this.player.findSafeExitPos(v, this.world, this.state.doorOpen);
+      this.player.x = safe.x;
+      this.player.z = safe.z;
       this.player.activeVehicle = null;
       this.audio.updateEngine(null, 0);
       this.showToast(`${v.name} se utar gaye.`, 'info');
+      this.persist();
       this.emitHud();
       return;
     }
-    const v = this.findNearestVehicle(5.0);
+    const v = this.findNearestVehicle(5.2);
     if (!v) {
       const cyc = this.world.vehicles.find((x) => x.kind === 'cycle');
       if (cyc && this.state.hasBicycle) {
@@ -838,8 +1336,14 @@ export class GameEngine {
         this.checkMissionEvent('drive_vehicle');
         this.emitHud();
       } else {
-        this.showToast('Kisi Bike, Auto BR-56 ya Tractor ke paas jao!', 'info');
+        this.showToast('Kisi gaadi ke paas jao ya Garage (G) kholo!', 'info');
       }
+      return;
+    }
+    if (!v.owned) {
+      this.shopMode = 'garage';
+      this.showToast(`${v.name} kharidne ke liye Garage khula (₹${v.buyPrice ?? 0})!`, 'info');
+      this.emitHud();
       return;
     }
     this.player.activeVehicle = v;
@@ -848,7 +1352,12 @@ export class GameEngine {
     this.player.z = v.z;
     this.audio.playHorn(v.kind);
     this.haptic();
-    this.showToast(`${v.name} (${v.plate}) start!`, 'good');
+    const fPct = Math.round(v.fuel ?? 100);
+    const msg =
+      v.usesFuel && fPct <= 10
+        ? `${v.name} start — Fuel LOW (${fPct}%)! Petrol pump jao.`
+        : `${v.name} (${v.plate}) start!`;
+    this.showToast(msg, v.usesFuel && fPct <= 10 ? 'warn' : 'good');
     this.checkMissionEvent('drive_vehicle');
     this.emitHud();
   }
@@ -859,17 +1368,7 @@ export class GameEngine {
       const v = this.player.activeVehicle;
       this.audio.playHorn(v.kind);
       const moved = this.npcs.scatterNPCsOnHorn(v.x, v.z, 10.5);
-      // Scatter nearby dogs too!
-      for (const dog of this.world.dogs) {
-        const dx = dog.x - v.x;
-        const dz = dog.z - v.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 9.5 && d > 0.1) {
-          dog.targetX = dog.x + (dx / d) * 8;
-          dog.targetZ = dog.z + (dz / d) * 8;
-          dog.waitTimer = 0;
-        }
-      }
+      this.animals.scatterFromHorn(v.x, v.z, 12.5);
       this.showToast(
         moved > 0
           ? `${v.name} Horn! ${moved} log raaste se hat gaye!`
@@ -944,7 +1443,7 @@ export class GameEngine {
 
     const npc = this.npcs.getNearestNPC(this.player.x, this.player.z, 4.9);
     if (npc) {
-      const text = this.npcs.talkTo(npc);
+      const text = this.npcs.talkTo(npc, this.state.timeOfDay, this.state.weather);
       if (npc.friendship === 12) this.state.friendsMade++;
       this.state.stats.happiness += 8;
       this.clampStats();
@@ -1143,30 +1642,311 @@ export class GameEngine {
         });
         break;
       case 'petrol':
-        this.runBusy('Bhagwati Petroleum (NH Link) delivery shift...', 2.2, () => {
-          const wage = this.state.ageYears < 16 ? 50 : 95;
-          this.state.rupees += wage;
-          this.gainXp(22);
-          this.state.stats.energy -= 18;
-          this.audio.playCoin();
-          this.clampStats();
-          this.showToast(`Kamai ho gayi! +₹${wage} (Bhagwati Petroleum)`, 'good');
-        });
+        this.shopMode = 'petrol';
+        this.emitHud();
         break;
       case 'cow':
-        this.runBusy('Gaay ki sewa aur doodh dohna...', 1.5, () => {
-          this.state.inventory.milk += 2;
-          this.state.rupees += 30;
-          this.state.karma += 4;
-          this.audio.playCoin();
-          this.clampStats();
-          this.showToast('Taaza doodh (+2) aur ₹30 kamai!', 'good');
-        });
+        this.interactAnimal('cow_0', 'milk');
         break;
       case 'upgrade_home':
         this.upgradeHouse();
         break;
+      case 'enter_house': {
+        const h = this.world.houses.find((hh) => hh.id === act.interiorId);
+        if (!h) break;
+        const spawn = this.interiors.enter({
+          id: h.id,
+          title: `${h.ownerName} ka Ghar`,
+          kind: 'house',
+          ownerName: h.ownerName,
+          returnX: this.player.x,
+          returnZ: this.player.z,
+          returnYaw: this.player.yaw,
+        });
+        this.player.activeVehicle = null;
+        this.player.templateBounds = { originY: this.interiors.getOriginY(), halfW: 4.6, halfD: 3.8 };
+        this.player.x = spawn.spawnX;
+        this.player.y = this.interiors.getOriginY();
+        this.player.z = spawn.spawnZ;
+        this.player.yaw = spawn.spawnYaw;
+        this.player.camYaw = Math.PI;
+        this.player.snapCamera();
+        this.audio.playDoorCreak(true);
+        this.showToast(`${h.ownerName} ke ghar mein swagat hai!`, 'info');
+        this.checkMissionEvent('enter_interior');
+        this.emitHud();
+        break;
+      }
+      case 'enter_shop': {
+        this.player.activeVehicle = null;
+        const spawn = this.interiors.enter({
+          id: act.interiorId || 'shop_kirana',
+          title: act.label,
+          kind: 'shop',
+          shopKind: act.shopKind ?? 'kirana',
+          ownerName: act.shopKind === 'chai' ? 'Chaiwale Bhaiya' : act.shopKind === 'dukan_manage' ? this.state.playerName : 'Kirana Sethji',
+          returnX: this.player.x,
+          returnZ: this.player.z,
+          returnYaw: this.player.yaw,
+        });
+        this.player.templateBounds = { originY: this.interiors.getOriginY(), halfW: 4.6, halfD: 3.8 };
+        this.player.x = spawn.spawnX;
+        this.player.y = this.interiors.getOriginY();
+        this.player.z = spawn.spawnZ;
+        this.player.yaw = spawn.spawnYaw;
+        this.player.camYaw = Math.PI;
+        this.player.snapCamera();
+        this.audio.playDoorCreak(true);
+        this.showToast(`${act.label}: Counter par jakar baat ya kharidari karo!`, 'info');
+        this.checkMissionEvent('enter_interior');
+        this.emitHud();
+        break;
+      }
+      case 'interior_exit':
+        this.exitTemplateInterior();
+        break;
+      case 'interior_bed':
+        this.runBusy('Charpai par aaram kar rahe hain...', 1.5, () => {
+          this.state.stats.energy = Math.min(100, this.state.stats.energy + 36);
+          this.state.stats.health = Math.min(100, this.state.stats.health + 14);
+          this.state.stats.happiness = Math.min(100, this.state.stats.happiness + 10);
+          this.clampStats();
+          this.showToast('Bahut achhi neend/aaram mila! (+Energy)', 'good');
+        });
+        break;
+      case 'interior_chair':
+        this.runBusy('Kursi par baith kar gupshup...', 1.2, () => {
+          this.state.stats.energy = Math.min(100, this.state.stats.energy + 18);
+          this.state.stats.happiness = Math.min(100, this.state.stats.happiness + 16);
+          this.clampStats();
+          this.showToast('Baith kar thodi thakaan utri!', 'good');
+        });
+        break;
+      case 'interior_kitchen':
+        this.runBusy('Rasoi se ghar ka khana aur paani...', 1.4, () => {
+          this.state.stats.hunger = Math.min(100, this.state.stats.hunger + 35);
+          this.state.stats.thirst = Math.min(100, this.state.stats.thirst + 38);
+          this.state.stats.happiness = Math.min(100, this.state.stats.happiness + 12);
+          this.clampStats();
+          this.audio.playActionPop();
+          this.showToast('Garam dal-roti aur thanda paani mila!', 'good');
+        });
+        break;
+      case 'interior_shopkeeper':
+        this.shopMode = act.shopKind ?? 'kirana';
+        this.emitHud();
+        break;
     }
+  }
+
+  public exitTemplateInterior(): void {
+    const prev = this.interiors.exit();
+    if (!prev) return;
+    this.player.templateBounds = null;
+    this.player.x = prev.returnX;
+    this.player.y = 0;
+    this.player.z = prev.returnZ;
+    this.player.yaw = prev.returnYaw;
+    this.player.snapCamera();
+    this.audio.playDoorCreak(false);
+    this.showToast('Khalilpura gaon mein wapas aa gaye!', 'info');
+    this.emitHud();
+  }
+
+  public interactAnimal(animalId: string, action: AnimalCareAction): void {
+    this.audio.unlock();
+    const res = this.animals.performCare(animalId, action, this.state.day, this.state.timeOfDay);
+    if (!res.ok) {
+      this.showToast(res.message, res.tone);
+      this.emitHud();
+      return;
+    }
+    if (res.milkGain) this.state.inventory.milk += res.milkGain;
+    if (res.eggGain) this.state.inventory.eggs = (this.state.inventory.eggs ?? 0) + res.eggGain;
+    if (res.rupeesGain) this.economy.credit(this.state, res.rupeesGain, `${action === 'milk' ? 'Doodh' : 'Ande'} bikri`, 'animal', this.formatTime(this.state.timeOfDay));
+    if (res.xpGain) this.gainXp(res.xpGain);
+    if (res.karmaGain) this.state.karma += res.karmaGain;
+    if (res.happinessGain) this.state.stats.happiness = Math.min(100, this.state.stats.happiness + res.happinessGain);
+    if (action === 'water') this.audio.playWaterSplash();
+    else if (action === 'milk' || action === 'egg') this.audio.playCollectChime();
+    else if (res.rupeesGain) this.audio.playCoin();
+    else this.audio.playActionPop();
+    const ent = this.animals.animals.find((a) => a.id === animalId);
+    if (ent) {
+      this.audio.playAnimalSound(ent.species, 2.0);
+      this.addPopup(
+        action === 'milk' ? '+2 Milk' : action === 'egg' ? `+${res.eggGain} Anda` : action === 'water' ? '+Paani' : action === 'pet' ? '+Pyar' : '+Chara',
+        res.rupeesGain ? '#facc15' : '#86efac',
+        ent.x,
+        ent.species === 'cow' || ent.species === 'buffalo' ? 2.1 : 1.1,
+        ent.z,
+      );
+    }
+    this.clampStats();
+    this.showToast(res.message, res.tone);
+    this.checkMissionEvent('animal_care');
+    this.persist();
+    this.emitHud();
+  }
+
+  public sellInventoryItem(itemKey: keyof typeof SELL_PRICES): void {
+    const qty = itemKey === 'eggs' ? (this.state.inventory.eggs ?? 0) : this.state.inventory[itemKey];
+    if (qty <= 0) {
+      this.showToast(`Bechne ke liye ${SELL_PRICES[itemKey].label} nahi hai!`, 'warn');
+      return;
+    }
+    const price = SELL_PRICES[itemKey].price;
+    if (itemKey === 'eggs') this.state.inventory.eggs = qty - 1;
+    else this.state.inventory[itemKey] = qty - 1;
+    this.economy.credit(this.state, price, `Becha: ${SELL_PRICES[itemKey].label}`, 'shop', this.formatTime(this.state.timeOfDay));
+    this.gainXp(10);
+    this.audio.playCoin();
+    this.showToast(`${SELL_PRICES[itemKey].label} becha! +₹${price}`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public useInventoryItem(itemKey: 'litti' | 'sattu' | 'milk' | 'eggs'): void {
+    const qty = itemKey === 'eggs' ? (this.state.inventory.eggs ?? 0) : this.state.inventory[itemKey];
+    if (qty <= 0) {
+      this.showToast('Ye cheez bag mein nahi hai!', 'warn');
+      return;
+    }
+    if (itemKey === 'eggs') {
+      this.state.inventory.eggs = qty - 1;
+      this.state.stats.hunger += 28;
+      this.state.stats.health += 10;
+      this.state.stats.energy += 18;
+    } else if (itemKey === 'milk') {
+      this.state.inventory.milk--;
+      this.state.stats.thirst += 28;
+      this.state.stats.health += 14;
+      this.state.stats.energy += 20;
+    } else if (itemKey === 'litti') {
+      this.state.inventory.litti--;
+      this.state.stats.hunger += 48;
+      this.state.stats.happiness += 18;
+    } else {
+      this.state.inventory.sattu--;
+      this.state.stats.hunger += 26;
+      this.state.stats.thirst += 42;
+    }
+    this.clampStats();
+    this.audio.playActionPop();
+    this.showToast(`Swadisht ${itemKey}! Sehat aur energy badh gayi.`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public selectOutfit(outfitId: string): void {
+    const def = WARDROBE_OUTFITS.find((o) => o.id === outfitId);
+    if (!def) return;
+    const outfit = (this.state.outfit ??= { outfitId: 'default_stage', hairId: 'black', ownedOutfits: ['default_stage', 'school_blue'] });
+    if (!outfit.ownedOutfits.includes(outfitId) && def.cost > 0) {
+      if (!this.economy.spend(this.state, def.cost, `Wardrobe: ${def.label}`, 'wardrobe', this.formatTime(this.state.timeOfDay))) {
+        this.showToast(`Is poshak ke liye ₹${def.cost} chahiye!`, 'warn');
+        return;
+      }
+      outfit.ownedOutfits.push(outfitId);
+      this.audio.playCoin();
+    } else {
+      this.audio.playActionPop();
+    }
+    outfit.outfitId = outfitId;
+    this.applySavedOutfit();
+    this.showToast(`Nayi poshak pehni: ${def.label}!`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public selectHair(hairId: string): void {
+    const def = HAIR_COLORS.find((h) => h.id === hairId);
+    if (!def) return;
+    const outfit = (this.state.outfit ??= { outfitId: 'default_stage', hairId: 'black', ownedOutfits: ['default_stage', 'school_blue'] });
+    outfit.hairId = hairId;
+    this.applySavedOutfit();
+    this.audio.playActionPop();
+    this.showToast(`Baal ka rang badla: ${def.label}`, 'good');
+    this.persist();
+    this.emitHud();
+  }
+
+  public startVillageEvent(id: VillageEventId): void {
+    const def = this.events.start(id);
+    if (!def) return;
+    this.economy.credit(this.state, def.rewardRs, `Utsav: ${def.title}`, 'event', this.formatTime(this.state.timeOfDay));
+    this.state.karma += def.karmaGain;
+    this.state.stats.happiness = Math.min(100, this.state.stats.happiness + def.happyGain);
+    this.audio.playTempleBell();
+    this.setWaypoint(def.x, def.z, def.title, true);
+    this.addMemory(`${def.title} shuru hua!`);
+    this.showToast(`${def.title} shuru! +₹${def.rewardRs}, +${def.karmaGain} Karma`, 'good');
+    this.shopMode = null;
+    this.persist();
+    this.emitHud();
+  }
+
+  public enterShopInterior(shopKind: 'kirana' | 'chai' | 'dukan_manage'): void {
+    this.audio.unlock();
+    this.shopMode = null;
+    this.player.activeVehicle = null;
+    const title = shopKind === 'chai' ? 'Chai Stall (Andar)' : shopKind === 'dukan_manage' ? 'Apni Dukan (Andar)' : 'Kisan Kirana (Andar)';
+    const ownerName = shopKind === 'chai' ? 'Chaiwale Bhaiya' : shopKind === 'dukan_manage' ? this.state.playerName : 'Kirana Sethji';
+    const spawn = this.interiors.enter({
+      id: `shop_${shopKind}`,
+      title,
+      kind: 'shop',
+      shopKind,
+      ownerName,
+      returnX: this.player.x,
+      returnZ: this.player.z,
+      returnYaw: this.player.yaw,
+    });
+    this.player.templateBounds = { originY: this.interiors.getOriginY(), halfW: 4.6, halfD: 3.8 };
+    this.player.x = spawn.spawnX;
+    this.player.y = this.interiors.getOriginY();
+    this.player.z = spawn.spawnZ;
+    this.player.yaw = spawn.spawnYaw;
+    this.player.camYaw = Math.PI;
+    this.player.snapCamera();
+    this.audio.playDoorCreak(true);
+    this.showToast(`${title}: Counter par jakar baat ya kharidari karo!`, 'info');
+    this.checkMissionEvent('enter_interior');
+    this.emitHud();
+  }
+
+  public stopVillageEvent(): void {
+    const cur = this.events.getActive();
+    this.events.stop();
+    if (cur && this.waypoint && this.waypoint.label === cur.title) {
+      this.clearWaypoint();
+    }
+    this.showToast('Gaon ka utsav samapt kiya gaya.', 'info');
+    this.emitHud();
+  }
+
+  public familyAction(kind: 'talk' | 'eat' | 'rest'): void {
+    const member = this.state.married ? this.state.spouseName : 'Maa & Baba';
+    if (kind === 'talk') {
+      this.state.stats.happiness = Math.min(100, this.state.stats.happiness + 18);
+      this.state.karma += 5;
+      this.audio.playActionPop();
+      this.showToast(`${member}: "Khush raho aur apna khayal rakho!" (+Khushi)`, 'good');
+      this.checkMissionEvent('talk_npc');
+    } else if (kind === 'eat') {
+      this.state.stats.hunger = Math.min(100, this.state.stats.hunger + 42);
+      this.state.stats.thirst = Math.min(100, this.state.stats.thirst + 32);
+      this.state.stats.happiness = Math.min(100, this.state.stats.happiness + 20);
+      this.clampStats();
+      this.showToast(`${member} ke saath garam dal-chawal khaya!`, 'good');
+    } else {
+      this.state.stats.energy = Math.min(100, this.state.stats.energy + 35);
+      this.state.stats.health = Math.min(100, this.state.stats.health + 12);
+      this.clampStats();
+      this.showToast('Parivar ke saath ghar par aaram kiya!', 'good');
+    }
+    this.persist();
+    this.emitHud();
   }
 
   private upgradeHouse(): void {
@@ -1175,11 +1955,10 @@ export class GameEngine {
       return;
     }
     const cost = this.state.houseLevel === 1 ? 450 : 1200;
-    if (this.state.rupees < cost) {
+    if (!this.economy.spend(this.state, cost, `Ghar Upgrade L${this.state.houseLevel + 1}`, 'home', this.formatTime(this.state.timeOfDay))) {
       this.showToast(`Ghar Upgrade ke liye ₹${cost} chahiye (abhi ₹${this.state.rupees}).`, 'warn');
       return;
     }
-    this.state.rupees -= cost;
     this.state.houseLevel++;
     this.village.updateHouseLevel(this.state.houseLevel);
     this.audio.playCoin();
@@ -1195,11 +1974,10 @@ export class GameEngine {
   public buyChaiItem(itemId: string): void {
     const item = CHAI_MENU.find((m) => m.id === itemId);
     if (!item) return;
-    if (this.state.rupees < item.price) {
+    if (!this.economy.spend(this.state, item.price, `Chai Stall: ${item.name}`, 'shop', this.formatTime(this.state.timeOfDay))) {
       this.showToast(`₹${item.price} chahiye!`, 'warn');
       return;
     }
-    this.state.rupees -= item.price;
     this.state.stats.hunger += item.hunger;
     this.state.stats.thirst += item.thirst;
     this.state.stats.energy += item.energy;
@@ -1209,16 +1987,13 @@ export class GameEngine {
     this.audio.playCoin();
     this.showToast(`${item.name} liya! Ekdum swadisht!`, 'good');
     this.checkMissionEvent('chai_buy');
+    this.persist();
     this.emitHud();
   }
 
   public buyKiranaItem(itemId: string): void {
     const item = KIRANA_ITEMS.find((m) => m.id === itemId);
     if (!item) return;
-    if (this.state.rupees < item.price) {
-      this.showToast(`₹${item.price} chahiye!`, 'warn');
-      return;
-    }
     if (itemId === 'cow' && this.state.hasCow) {
       this.showToast('Ghar par pehle se Gaay hai!', 'info');
       return;
@@ -1231,7 +2006,10 @@ export class GameEngine {
       this.showToast('Strong Bamboo Danda pehle se hai!', 'info');
       return;
     }
-    this.state.rupees -= item.price;
+    if (!this.economy.spend(this.state, item.price, `Kirana: ${item.name}`, 'shop', this.formatTime(this.state.timeOfDay))) {
+      this.showToast(`₹${item.price} chahiye!`, 'warn');
+      return;
+    }
     if (itemId === 'litti') this.state.inventory.litti += 1;
     else if (itemId === 'sattu') this.state.inventory.sattu += 1;
     else if (itemId === 'seeds') this.state.inventory.seeds += 3;
@@ -1244,6 +2022,7 @@ export class GameEngine {
     }
     this.audio.playCoin();
     this.showToast(`${item.name} kharida!`, 'good');
+    this.checkMissionEvent('kirana_buy');
     this.persist();
     this.emitHud();
   }
@@ -1257,14 +2036,14 @@ export class GameEngine {
   }
 
   public restockDukan(): void {
-    if (this.state.rupees < 50) {
+    if (!this.economy.spend(this.state, 50, 'Apni Dukan restock', 'dukan', this.formatTime(this.state.timeOfDay))) {
       this.showToast('Restock ke liye ₹50 chahiye.', 'warn');
       return;
     }
-    this.state.rupees -= 50;
     this.state.dukanStock += 8;
     this.audio.playCoin();
     this.showToast('Dukan mein +8 stock aa gaya!', 'good');
+    this.persist();
     this.emitHud();
   }
 
@@ -1275,12 +2054,13 @@ export class GameEngine {
     }
     this.state.dukanStock--;
     const earn = 35 + Math.floor(Math.random() * 25);
-    this.state.rupees += earn;
+    this.economy.credit(this.state, earn, 'Apni Dukan bikri', 'dukan', this.formatTime(this.state.timeOfDay));
     this.state.dukanEarned += earn;
     this.gainXp(18);
     this.audio.playCoin();
     this.showToast(`Grahak ko samaan becha! +₹${earn}`, 'good');
     this.checkMissionEvent('dukan_sell');
+    this.persist();
     this.emitHud();
   }
 
@@ -1290,7 +2070,7 @@ export class GameEngine {
       return;
     }
     if (this.state.married) {
-      if (this.state.childrenCount < 4 && this.state.rupees >= 150) {
+      if (this.state.childrenCount < 4 && this.economy.spend(this.state, 150, 'Parivar kharcha', 'home', this.formatTime(this.state.timeOfDay))) {
         this.state.childrenCount++;
         this.state.karma += 25;
         this.state.stats.happiness = 100;
@@ -1302,11 +2082,10 @@ export class GameEngine {
       }
       return;
     }
-    if (this.state.rupees < 300) {
+    if (!this.economy.spend(this.state, 300, 'Shaadi utsav', 'event', this.formatTime(this.state.timeOfDay))) {
       this.showToast('Shaadi ke liye ₹300 chahiye!', 'warn');
       return;
     }
-    this.state.rupees -= 300;
     this.state.married = true;
     this.state.spouseName = ['Sunita Devi', 'Kavita Verma', 'Priya Singh', 'Puja Yadav'][Math.floor(Math.random() * 4)];
     this.state.karma += 40;
@@ -1348,12 +2127,12 @@ export class GameEngine {
         plot.stage = 'fallow';
         plot.growth = 0;
         plot.watered = false;
-        this.state.inventory[plot.crop]++;
-        this.state.rupees += meta.sellPrice;
+        this.state.inventory[plot.crop] += 2;
+        this.economy.credit(this.state, Math.round(meta.sellPrice * 0.5), `Fasal bonus: ${meta.label}`, 'farm', this.formatTime(this.state.timeOfDay));
         this.state.totalHarvests++;
         this.gainXp(35);
-        this.audio.playCoin();
-        this.showToast(`Fasal kaat li! +₹${meta.sellPrice} (${meta.label})`, 'good');
+        this.audio.playCollectChime();
+        this.showToast(`Fasal kaat li! +2 ${meta.label} bag mein (Kirana pe becho!)`, 'good');
         this.checkMissionEvent('harvest');
         this.persist();
       });
@@ -1366,12 +2145,14 @@ export class GameEngine {
     const plot = this.world.plots.find((p) => p.id === this.pendingFarmPlotId);
     if (!plot) return;
     const meta = CROP_META[crop];
-    if (this.state.inventory.seeds <= 0 && this.state.rupees < meta.seedCost) {
-      this.showToast(`₹${meta.seedCost} ya Beej pack chahiye!`, 'warn');
-      return;
+    if (this.state.inventory.seeds <= 0) {
+      if (!this.economy.spend(this.state, meta.seedCost, `Beej: ${meta.label}`, 'farm', this.formatTime(this.state.timeOfDay))) {
+        this.showToast(`₹${meta.seedCost} ya Beej pack chahiye!`, 'warn');
+        return;
+      }
+    } else {
+      this.state.inventory.seeds--;
     }
-    if (this.state.inventory.seeds > 0) this.state.inventory.seeds--;
-    else this.state.rupees -= meta.seedCost;
     plot.crop = crop;
     plot.stage = 'sown';
     plot.growth = 0.2;
@@ -1388,6 +2169,7 @@ export class GameEngine {
   private advanceToNextMorning(): void {
     this.state.day++;
     this.state.timeOfDay = 6.2;
+    this.ensureDailyMissions();
     const oldStage = getLifeStage(this.state.ageYears);
     this.state.ageYears = Math.min(82, this.state.ageYears + 1);
     const newStage = getLifeStage(this.state.ageYears);
@@ -1395,16 +2177,24 @@ export class GameEngine {
       this.addMemory(`Naya daur: ${LIFE_STAGE_META[newStage].label}!`);
       this.showToast(`Zindagi ka naya daur: ${LIFE_STAGE_META[newStage].label}!`, 'good');
     }
+    // Weather-dependent crop growth!
+    const w = this.state.weather;
     for (const p of this.world.plots) {
       if (p.owner !== 'player') continue;
       if (p.stage === 'sown' || p.stage === 'growing') {
-        const gain = p.watered || this.state.weather === 'barish' ? 0.55 : 0.25;
+        const gain =
+          w === 'barish' ? 0.65 :
+          w === 'kohra' ? (p.watered ? 0.50 : 0.35) :
+          w === 'aandhi' ? (p.watered ? 0.38 : 0.14) :
+          p.watered ? 0.52 : 0.22;
         p.growth = Math.min(1, p.growth + gain);
         p.stage = p.growth >= 1 ? 'ready' : 'growing';
-        p.watered = this.state.weather === 'barish';
+        p.watered = w === 'barish';
       }
     }
-    if (this.state.hasCow) this.state.rupees += 20;
+    if (this.state.hasCow) {
+      this.economy.credit(this.state, 20, 'Ghar ki Gaay (Daily)', 'animal', '06:12');
+    }
     if (this.state.autoWeather && Math.random() < 0.45) {
       this.state.weather = WEATHER_ORDER[Math.floor(Math.random() * WEATHER_ORDER.length)];
     }
@@ -1421,9 +2211,10 @@ export class GameEngine {
   }
 
   private findNearestInteractable(): InteractableDef | null {
+    const list = this.interiors.isInside() ? this.interiors.getInteractables() : this.world.interactables;
     let best: InteractableDef | null = null;
     let bestD = Infinity;
-    for (const act of this.world.interactables) {
+    for (const act of list) {
       const d = Math.hypot(act.x - this.player.x, act.z - this.player.z);
       if (d < act.radius && d < bestD) {
         bestD = d;
@@ -1442,6 +2233,8 @@ export class GameEngine {
       growth: p.growth,
       watered: p.watered,
     }));
+    this.state.animals = this.animals.exportSave();
+    this.state.vehicles = this.exportVehiclesToSave();
     writeSave(this.state);
   }
 
@@ -1466,43 +2259,6 @@ export class GameEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   };
-
-  private updateDogs(dt: number): void {
-    for (const d of this.world.dogs) {
-      const vis = this.village.dogMeshes.get(d.id);
-      if (!vis) continue;
-      if (d.waitTimer > 0) {
-        d.waitTimer -= dt;
-        if (d.waitTimer <= 0) {
-          d.targetX = d.homeX + (Math.random() - 0.5) * 16;
-          d.targetZ = d.homeZ + (Math.random() - 0.5) * 16;
-        }
-      } else {
-        const dx = d.targetX - d.x;
-        const dz = d.targetZ - d.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist < 1.0) {
-          d.waitTimer = 1.5 + Math.random() * 4;
-        } else {
-          d.x += (dx / dist) * 2.2 * dt;
-          d.z += (dz / dist) * 2.2 * dt;
-          d.yaw = Math.atan2(dx, dz);
-        }
-      }
-      vis.group.position.set(d.x, 0, d.z);
-      vis.group.rotation.y = d.yaw;
-      vis.tail.rotation.z = Math.sin(this.elapsed * 9 + d.phase) * 0.45;
-      vis.legMeshes.forEach((lm, idx) => {
-        lm.rotation.x = d.waitTimer > 0 ? 0 : Math.sin(this.elapsed * 9 + idx * Math.PI) * 0.4;
-      });
-    }
-    this.barkTimer -= dt;
-    if (this.barkTimer <= 0) {
-      this.barkTimer = 16 + Math.random() * 14;
-      const nearDog = this.world.dogs.find((d) => Math.hypot(d.x - this.player.x, d.z - this.player.z) < 18);
-      if (nearDog) this.audio.playBark();
-    }
-  }
 
   private loop = (ts: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
@@ -1535,11 +2291,22 @@ export class GameEngine {
         dt, this.elapsed, this.state.timeOfDay, this.state.weather,
         0, 0, this.camera.position.x, this.camera.position.z, this.world.collidersBox,
       );
+      this.animals.update(
+        dt, this.elapsed, this.state.day, this.state.timeOfDay, this.state.weather,
+        this.camera.position.x, this.camera.position.z, false,
+        this.npcs.npcs, this.world.vehicles,
+        () => {},
+      );
+      this.traffic?.update(
+        dt, this.camera.position.x, this.camera.position.z, false,
+        this.npcs.npcs, this.state.timeOfDay > 18.0 || this.state.timeOfDay < 6.5,
+      );
       this.weatherSys.update(
         dt, this.elapsed, this.state.timeOfDay, this.state.weather, 0, 0, this.scene,
         this.sunLight, this.hemiLight, this.skyUniforms, this.village.waterUniforms,
         this.village.windowGlowMat, this.village.nightLights, this.village.groundMat,
-        this.village.roadMat, this.village.galiMat, this.village.flags,
+        this.village.roadMat, this.village.galiMat, this.village.flags, this.village.bulbGlowMat,
+        this.getEffectiveSeason(),
       );
       this.village.updatePlots(this.world.plots, this.elapsed);
       this.renderer.render(this.scene, this.camera);
@@ -1724,9 +2491,21 @@ export class GameEngine {
       const hlMode = this.settings.headlightMode;
       const activeLightOn = hlMode === 'low' || hlMode === 'high' || (hlMode === 'auto' && autoOn);
       const isHigh = hlMode === 'high';
+      const isDarkOrStorm = this.state.timeOfDay > 17.5 || this.state.timeOfDay < 6.4 || this.state.weather === 'barish' || this.state.weather === 'kohra';
       this.village.vehicleMeshes.forEach((vm, id) => {
         const isDriven = this.player.activeVehicle?.id === id;
         const showBeam = isDriven ? activeLightOn : autoOn && this.state.timeOfDay > 18.5;
+        const vh = this.vehicleHandles.get(id);
+        if (vh) {
+          vh.setLights(
+            showBeam,
+            isDriven && isHigh,
+            isDarkOrStorm,
+            isDriven && this.player.lastVehicleBraking,
+            isDriven && this.player.lastVehicleReversing,
+          );
+          return;
+        }
         const beam = vm.getObjectByName('headlight_beam') as THREE.Mesh | undefined;
         const glow = vm.getObjectByName('headlight_glow') as THREE.Mesh | undefined;
         if (beam) {
@@ -1737,7 +2516,6 @@ export class GameEngine {
         }
         if (glow) {
           glow.visible = showBeam;
-          const isDarkOrStorm = this.state.timeOfDay > 17.5 || this.state.timeOfDay < 6.4 || this.state.weather === 'barish' || this.state.weather === 'kohra';
           const dayFade = isDarkOrStorm ? 1.0 : 0.28;
           (glow.material as THREE.MeshBasicMaterial).opacity = (isHigh ? 0.42 : 0.26) * dayFade;
         }
@@ -1774,7 +2552,20 @@ export class GameEngine {
         this.village.waypointMarker.rotation.y += dt * 1.4;
       }
 
-      // Player physics + exact seating + Boost + Steer Sensitivity + collisions!
+      // Phase 7: Update AI Village Traffic strictly on existing roads with collision avoidance
+      this.fuelEmptyToastCd = Math.max(0, this.fuelEmptyToastCd - dt);
+      this.traffic.update(
+        dt,
+        this.player.x,
+        this.player.z,
+        !!this.player.activeVehicle,
+        this.npcs.npcs,
+        autoOn && this.state.timeOfDay > 18.0,
+        (kind, volScale) => this.audio.playHorn(kind, volScale),
+      );
+      const trafficColliders = this.traffic.agents.map((a) => ({ x: a.x, z: a.z, r: a.colliderRadius, name: a.name }));
+
+      // Player physics + exact seating + Fuel/Condition + AI Traffic collisions!
       const stage = getLifeStage(this.state.ageYears);
       this.player.update(
         dt, this.elapsed, this.inputX, this.inputY, this.sprinting, stage,
@@ -1794,11 +2585,16 @@ export class GameEngine {
           if (this.bumpCooldown <= 0) {
             this.bumpCooldown = 0.55;
             this.audio.playBump(heavy);
-            this.spawnImpactBurst(bx, 0.7, bz, kind === 'wall' ? 0xd6bfa2 : 0xfef08a, heavy ? 7 : 4);
+            this.spawnImpactBurst(bx, 0.7, bz, kind === 'wall' ? 0xd6bfa2 : kind === 'vehicle' ? 0xf97316 : 0xfef08a, heavy ? 7 : 4);
             if (kind === 'wall') {
               this.impactRingLife = 0.7;
               this.village.impactRing.position.set(bx, 0.25, bz);
               this.addPopup('THUD!', '#fdba74', bx, 1.9, bz);
+            } else if (kind === 'vehicle') {
+              this.impactRingLife = 0.75;
+              this.village.impactRing.position.set(bx, 0.25, bz);
+              this.addPopup('TAKKAR!', '#fb923c', bx, 2.0, bz);
+              this.showToast(`${name} se takkar! Condition check karo.`, 'warn');
             } else if (kind === 'npc') {
               this.npcs.dodgeNPCNear(this.player.x, this.player.z, 2.8);
               this.showToast(`${name.split(' ')[0]}: "Arre dekh ke chalo bhai!"`, 'funny');
@@ -1814,24 +2610,38 @@ export class GameEngine {
         () => {
           this.spawnImpactBurst(this.player.x, 0.14, this.player.z, 0xcab394, 5);
         },
+        trafficColliders,
+        this.vehicleHandles,
+        this.state.weather === 'barish',
+        (veh) => {
+          if (this.fuelEmptyToastCd <= 0) {
+            this.fuelEmptyToastCd = 6.0;
+            this.audio.playEngineStall();
+            this.showToast(`${veh.name} ka fuel khatam! Garage (G) se Jerrycan lo ya Bhagwati Petroleum jao!`, 'warn');
+          }
+        },
       );
 
-      // Tire dust & Turbo Boost exhaust trail!
-      if (this.player.activeVehicle && Math.abs(this.player.activeVehicle.speed) > 3.0) {
+      // Tire dust, damaged engine smoke & Turbo Boost exhaust trail!
+      if (this.player.activeVehicle && (Math.abs(this.player.activeVehicle.speed) > 3.0 || (this.player.activeVehicle.condition ?? 100) < 40)) {
         this.exhaustAccum += dt;
-        const rate = this.player.boosting ? 0.045 : 0.14;
+        const damaged = (this.player.activeVehicle.condition ?? 100) < 40;
+        const rate = this.player.boosting ? 0.045 : damaged ? 0.18 : 0.14;
         if (this.exhaustAccum >= rate) {
           this.exhaustAccum = 0;
           const v = this.player.activeVehicle;
           const rearX = v.x - Math.sin(v.yaw) * 1.05;
           const rearZ = v.z - Math.cos(v.yaw) * 1.05;
-          this.spawnImpactBurst(rearX, 0.35, rearZ, this.player.boosting ? 0xf97316 : 0xc9b497, this.player.boosting ? 2 : 1);
+          const col = this.player.boosting ? 0xf97316 : damaged ? 0x475569 : 0xc9b497;
+          this.spawnImpactBurst(rearX, damaged ? 0.85 : 0.35, rearZ, col, this.player.boosting ? 2 : 1);
         }
       }
 
       this.currentSurface = this.world.getSurfaceAt(this.player.x, this.player.z, this.state.weather === 'barish');
       if (this.player.activeVehicle) {
-        this.audio.updateEngine(this.player.activeVehicle.kind, this.player.activeVehicle.speed / this.player.activeVehicle.maxSpeed);
+        const av = this.player.activeVehicle;
+        const hasFuel = !av.usesFuel || (av.fuel ?? 100) > 0.15;
+        this.audio.updateEngine(hasFuel ? av.kind : null, av.speed / Math.max(1, av.maxSpeed));
       } else {
         this.audio.updateEngine(null, 0);
       }
@@ -1848,7 +2658,17 @@ export class GameEngine {
         return f.life > 0;
       });
 
-      this.updateDogs(dt);
+      this.interiors.update(dt, this.elapsed);
+      if (this.events.update(dt, this.elapsed)) {
+        this.showToast('Gaon ka utsav samapt hua. Agli baar phir manayenge!', 'info');
+      }
+      const inAnyInterior = inHome || this.interiors.isInside();
+      this.animals.update(
+        dt, this.elapsed, this.state.day, this.state.timeOfDay, this.state.weather,
+        this.player.x, this.player.z, inAnyInterior,
+        this.npcs.npcs, this.world.vehicles,
+        (species, dist) => this.audio.playAnimalSound(species, dist),
+      );
       this.npcs.update(
         dt, this.elapsed, this.state.timeOfDay, this.state.weather,
         this.player.x, this.player.z, this.camera.position.x, this.camera.position.z,
@@ -1900,13 +2720,16 @@ export class GameEngine {
           }
         },
         this.activeDistress?.phase === 'running' ? this.activeDistress.messengerId : null,
+        this.world.vehicles,
       );
       this.weatherSys.update(
         dt, this.elapsed, this.state.timeOfDay, this.state.weather,
         this.player.x, this.player.z, this.scene,
         this.sunLight, this.hemiLight, this.skyUniforms, this.village.waterUniforms,
         this.village.windowGlowMat, this.village.nightLights, this.village.groundMat,
-        this.village.roadMat, this.village.galiMat, this.village.flags,
+        this.village.roadMat, this.village.galiMat, this.village.flags, this.village.bulbGlowMat,
+        this.getEffectiveSeason(),
+        () => this.audio.playThunder(),
       );
       this.village.updatePlots(this.world.plots, this.elapsed);
       this.lodTimer -= dt;
@@ -1914,9 +2737,9 @@ export class GameEngine {
         this.lodTimer = 0.25;
         const gm = this.settings.graphicsMode;
         const lodDist = gm === 'smooth' ? 75 : gm === 'balanced' ? 120 : gm === 'ultra' ? 175 : 240;
-        this.village.updateLOD(this.player.x, this.player.z, lodDist, !inHome);
+        this.village.updateLOD(this.player.x, this.player.z, lodDist, !inAnyInterior);
       }
-      this.audio.updateAmbience(this.state.timeOfDay, this.state.weather, this.elapsed, inHome);
+      this.audio.updateAmbience(this.state.timeOfDay, this.state.weather, this.elapsed, inAnyInterior, this.player.x, this.player.z);
 
       this.saveAccum += dt;
       if (this.saveAccum >= 15) {
@@ -2004,8 +2827,15 @@ export class GameEngine {
             name: this.player.activeVehicle.name,
             plate: this.player.activeVehicle.plate,
             speedKmh: Math.round(Math.abs(this.player.activeVehicle.speed) * 3.1),
+            fuel: Math.round(this.player.activeVehicle.fuel ?? 100),
+            maxFuel: this.player.activeVehicle.maxFuel ?? 100,
+            usesFuel: this.player.activeVehicle.usesFuel ?? VEHICLE_SPECS[this.player.activeVehicle.kind].usesFuel,
+            condition: Math.round(this.player.activeVehicle.condition ?? 100),
+            gear: this.player.activeVehicle.speed < -0.25 ? 'R' : Math.abs(this.player.activeVehicle.speed) < 0.25 ? 'N' : 'D',
+            reversing: this.player.activeVehicle.speed < -0.25,
           }
         : null,
+      garageVehicles: this.getGarageVehicles(),
       boostFuel: this.player.boostFuel,
       boosting: this.player.boosting,
       headlightMode: this.settings.headlightMode,
@@ -2021,19 +2851,23 @@ export class GameEngine {
       badmashDefeated: this.state.badmashDefeated,
       houseCount: this.world.houses.length,
       npcCount: this.npcs.npcs.length,
-      currentArea: this.world.getAreaName(this.player.x, this.player.z),
-      currentSurface: this.currentSurface,
+      currentArea: this.interiors.getActive()?.title ?? this.world.getAreaName(this.player.x, this.player.z),
+      currentSurface: this.interiors.isInside() ? 'interior' : this.currentSurface,
+      inTemplateInterior: this.interiors.isInside(),
+      interiorTitle: this.interiors.getActive()?.title,
       stats: { ...this.state.stats },
       inventory: { ...this.state.inventory },
       nearbyInteract,
-      nearbyNpc,
-      nearbyBadmash: this.npcs.getNearestBadmash(this.player.x, this.player.z, 13),
+      nearbyNpc: this.interiors.isInside() ? null : nearbyNpc,
+      nearbyAnimal: inInterior || this.interiors.isInside() ? null : this.animals.getNearbyAnimal(this.player.x, this.player.z, this.state.day, this.state.timeOfDay),
+      nearbyBadmash: this.interiors.isInside() ? null : this.npcs.getNearestBadmash(this.player.x, this.player.z, 13),
       damageFlash: this.damageFlash,
       blocking: this.player.blocking,
       storyCutIn: this.storyCutIn
         ? { level: this.storyCutIn.level, title: this.storyCutIn.title, story: this.storyCutIn.story }
         : null,
       activeDistress: this.activeDistress ? { ...this.activeDistress } : null,
+      activeEvent: this.events.getActive(),
       busyAction: this.busyAction
         ? { label: this.busyAction.label, progress: Math.min(1, this.busyAction.timer / this.busyAction.duration) }
         : null,
@@ -2052,6 +2886,10 @@ export class GameEngine {
             waypoint: curM.waypoint,
           }
         : null,
+      dailyMissions: this.state.dailyMissions ? this.state.dailyMissions.map((d) => ({ ...d })) : [],
+      missionHistory: this.state.missionHistory ? [...this.state.missionHistory] : [],
+      transactions: this.state.transactions ? [...this.state.transactions] : [],
+      outfit: this.state.outfit ? { ...this.state.outfit, ownedOutfits: [...this.state.outfit.ownedOutfits] } : undefined,
       missionsDone: this.state.completedMissions.length,
       totalMissions: STORY_MISSIONS.length,
       timeSpeed: this.timeSpeed,
@@ -2074,6 +2912,21 @@ export class GameEngine {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
     this.audio.stopSpeech();
+    this.player.dispose();
+    this.npcs.dispose();
+    this.animals.dispose();
+    this.traffic?.dispose();
+    this.vehicleHandles.forEach((h) => h.dispose());
+    this.vehicleHandles.clear();
+    this.vehicleLoader?.dispose();
+    this.interiors.dispose();
+    this.events.dispose();
+    this.weatherSys.dispose();
+    if (this.envRT) {
+      this.scene.environment = null;
+      this.envRT.dispose();
+      this.envRT = null;
+    }
     this.renderer.dispose();
   }
 }

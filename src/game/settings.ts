@@ -28,6 +28,10 @@ export type CustomizableBtnId =
   | 'drive_steer'
   | 'drive_pedals';
 
+export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
+export type EffectsQuality = 'low' | 'medium' | 'high';
+export type SeasonSetting = 'auto' | 'vasant' | 'garmi' | 'barsat' | 'sardi';
+
 export interface GameSettings {
   graphicsMode: GraphicsMode;
   fpsMode: FpsMode;
@@ -36,6 +40,12 @@ export interface GameSettings {
   steerSensitivity: number;
   cameraSensitivity: number;
   headlightMode: HeadlightMode;
+  shadowQuality: ShadowQuality;
+  effectsQuality: EffectsQuality;
+  musicVolume: number; // 0..1
+  ambienceVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  season: SeasonSetting;
   buttonLayout: Partial<Record<CustomizableBtnId, ButtonLayoutItem>>;
 }
 
@@ -47,8 +57,51 @@ export const DEFAULT_SETTINGS: GameSettings = {
   steerSensitivity: 1.0,
   cameraSensitivity: 1.0,
   headlightMode: 'auto',
+  shadowQuality: 'medium',
+  effectsQuality: 'high',
+  musicVolume: 0.35,
+  ambienceVolume: 0.75,
+  sfxVolume: 0.85,
+  season: 'auto',
   buttonLayout: {},
 };
+
+/**
+ * Automatically picks balanced graphics, shadow & FX defaults for Android / low-RAM devices
+ * on first launch (never overrides a player's saved preferences!).
+ */
+export function detectRecommendedSettings(): Partial<GameSettings> {
+  if (typeof navigator === 'undefined') return {};
+  const ua = navigator.userAgent || '';
+  const isAndroid = /Android/i.test(ua);
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const cores = navigator.hardwareConcurrency || 4;
+  if (isAndroid) {
+    if ((mem && mem <= 3) || cores <= 4) {
+      return {
+        graphicsMode: 'smooth',
+        fpsMode: 'medium',
+        shadowQuality: 'off',
+        effectsQuality: 'low',
+      };
+    }
+    if ((mem && mem <= 6) || cores <= 6) {
+      return {
+        graphicsMode: 'balanced',
+        fpsMode: 'high',
+        shadowQuality: 'low',
+        effectsQuality: 'medium',
+      };
+    }
+    return {
+      graphicsMode: 'balanced',
+      fpsMode: 'ultra',
+      shadowQuality: 'medium',
+      effectsQuality: 'high',
+    };
+  }
+  return {};
+}
 
 export const GRAPHICS_PRESETS: Record<
   GraphicsMode,
@@ -67,8 +120,8 @@ export const GRAPHICS_PRESETS: Record<
   }
 > = {
   smooth: {
-    label: 'Smooth',
-    desc: 'Fastest battery & smooth FPS',
+    label: 'Low (Smooth)',
+    desc: 'Fastest battery & smooth Android FPS',
     pixelRatioCap: 0.9,
     shadows: false,
     shadowSize: 512,
@@ -80,8 +133,8 @@ export const GRAPHICS_PRESETS: Record<
     farClip: 320,
   },
   balanced: {
-    label: 'Balanced',
-    desc: 'Good shadows & village clarity',
+    label: 'Medium (Balanced)',
+    desc: 'Natural shadows & village clarity',
     pixelRatioCap: 1.25,
     shadows: true,
     shadowSize: 1024,
@@ -93,7 +146,7 @@ export const GRAPHICS_PRESETS: Record<
     farClip: 420,
   },
   ultra: {
-    label: 'Ultra',
+    label: 'High (Ultra)',
     desc: 'Sharp textures, full lighting & FX',
     pixelRatioCap: 1.75,
     shadows: true,

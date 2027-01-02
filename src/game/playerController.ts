@@ -1,8 +1,15 @@
 import * as THREE from 'three';
 import { getCharacterTextures } from './characterTextures';
-import { LIFE_STAGE_META, POKHAR_CENTER, WORLD_HALF } from './constants';
+import { LIFE_STAGE_META, POKHAR_CENTER, VEHICLE_SPECS, WORLD_HALF } from './constants';
 import { animateBlink, animateMouthTalk, createHumanoidRig, type HumanoidRig } from './humanoidRig';
+import {
+  loadPlayerGLB,
+  PLAYER_STAGE_APPEARANCE,
+  type PlayerAnimName,
+  type PlayerGLBInstance,
+} from './playerModelLoader';
 import type { LifeStage, VehicleDef } from './types';
+import type { VehicleVisualHandle } from './vehicleModelLoader';
 import type { WorldData } from './worldData';
 
 const damp = (curr: number, target: number, lambda: number, dt: number): number =>
@@ -10,7 +17,13 @@ const damp = (curr: number, target: number, lambda: number, dt: number): number 
 
 export class PlayerController {
   public readonly group = new THREE.Group();
+  /** Safe procedural fallback rig shown only while a GLB loads or if GLB loading fails. */
   public readonly rig: HumanoidRig;
+  private glbModel: PlayerGLBInstance | null = null;
+  private glbLoadSeq = 0;
+  private maxAnisotropy = 4;
+  private disposed = false;
+
   public x: number;
   public z: number;
   public y = 0;
@@ -23,6 +36,8 @@ export class PlayerController {
   public isMoving = false;
   public isBusy = false;
   public activeVehicle: VehicleDef | null = null;
+  public lastVehicleBraking = false;
+  public lastVehicleReversing = false;
   public dandaEquipped = false;
   public talking = false;
   public blocking = false;
@@ -31,6 +46,10 @@ export class PlayerController {
   public knockX = 0;
   public knockZ = 0;
   public cameraSensitivity = 1.0;
+
+  // Smooth on-foot velocity (acceleration & deceleration)
+  private velX = 0;
+  private velZ = 0;
 
   // Combat, animation blending & camera feel
   private attackKind: 'none' | 'punch' | 'danda' | 'kick' | 'jump_slam' = 'none';
@@ -45,7 +64,6 @@ export class PlayerController {
   private runBlend = 0;
   private airBlend = 0;
   private blockBlend = 0;
-  private seatBlend = 0;
   private landSquash = 0;
   private jumpAnticipation = 0;
   private turnLean = 0;
@@ -56,11 +74,19 @@ export class PlayerController {
   private camSafeDist = 4.65;
   private currentStage: LifeStage | null = null;
   private radius = 0.48;
+  private activeOutfit = { top: '#ffffff', bottom: '#ffffff', hair: '#e2e2e2' };
+  public templateBounds: { originY: number; halfW: number; halfD: number } | null = null;
 
-  constructor(startX: number, startZ: number) {
+  public snapCamera(): void {
+    this.camInitialized = false;
+  }
+
+  constructor(startX: number, startZ: number, initialStage: LifeStage = 'jawani', maxAnisotropy = 4) {
     this.x = startX;
     this.z = startZ;
+    this.maxAnisotropy = Math.min(4, Math.max(1, maxAnisotropy));
 
+    // Safe procedural fallback kept hidden once the game-ready GLB finishes loading
     this.rig = createHumanoidRig({
       skin: 0xa86f49,
       top: 0xe06a24,
@@ -70,7 +96,44 @@ export class PlayerController {
     });
     this.group.add(this.rig.root);
     this.group.position.set(this.x, this.y, this.z);
-    this.applyStage('jawani');
+    this.applyStage(initialStage);
+  }
+
+  public setOutfit(topHex: string, bottomHex: string, hairHex: string): void {
+    this.activeOutfit = { top: topHex, bottom: bottomHex, hair: hairHex };
+    this.glbModel?.applyOutfit(topHex, bottomHex, hairHex);
+    this.rig.topMat.color.set(topHex);
+    this.rig.bottomMat.color.set(bottomHex);
+    this.rig.hairMat.color.set(hairHex);
+  }
+
+  public getActiveModelKind(): 'glb' | 'fallback' {
+    return this.glbModel ? 'glb' : 'fallback';
+  }
+
+  public getActiveAnimName(): string {
+    return this.glbModel?.activeAnim ?? (this.isMoving ? 'Walk' : 'Idle');
+  }
+
+  public setMaxAnisotropy(aniso: number): void {
+    this.maxAnisotropy = Math.min(4, Math.max(1, aniso));
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.glbLoadSeq++;
+    if (this.glbModel) {
+      this.group.remove(this.glbModel.root);
+      this.glbModel.dispose();
+      this.glbModel = null;
+    }
+    // Dispose fallback rig GPU resources
+    this.rig.root.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      m.geometry?.dispose();
+      if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
+      else m.material?.dispose();
+    });
   }
 
   public applyStage(stage: LifeStage): void {
@@ -78,8 +141,9 @@ export class PlayerController {
     this.currentStage = stage;
     const meta = LIFE_STAGE_META[stage];
     const ct = getCharacterTextures();
-    this.rig.root.scale.setScalar(meta.heightScale);
 
+    // Update fallback rig immediately so there's zero visual mismatch during async GLB swap
+    this.rig.root.scale.setScalar(meta.heightScale);
     if (stage === 'bachpan') {
       this.rig.faceMat.map = ct.faceYoungMap;
       this.rig.hairMat.color.setHex(0x1a1412);
@@ -118,6 +182,34 @@ export class PlayerController {
       this.rig.beardMesh.visible = true;
     }
     this.rig.faceMat.needsUpdate = true;
+
+    // Load dedicated rigged GLB model for this life stage (strict race-condition & leak protection)
+    const seq = ++this.glbLoadSeq;
+    loadPlayerGLB(stage, this.maxAnisotropy)
+      .then((nextModel) => {
+        if (this.disposed || seq !== this.glbLoadSeq) {
+          nextModel.dispose();
+          return;
+        }
+        const prev = this.glbModel;
+        this.glbModel = nextModel;
+        this.group.add(nextModel.root);
+        this.rig.root.visible = false;
+        if (prev) {
+          this.group.remove(prev.root);
+          prev.dispose();
+        }
+        // Sync prop visibility & saved wardrobe outfit right away
+        nextModel.dandaProp.visible = this.dandaEquipped && !this.activeVehicle;
+        nextModel.caneProp.visible = PLAYER_STAGE_APPEARANCE[stage].hasCane && !this.dandaEquipped && !this.activeVehicle;
+        nextModel.applyOutfit(this.activeOutfit.top, this.activeOutfit.bottom, this.activeOutfit.hair);
+      })
+      .catch((err) => {
+        if (!this.disposed && seq === this.glbLoadSeq && !this.glbModel) {
+          console.warn(`[Khalilpura] GLB load failed for stage "${stage}", keeping fallback rig:`, err);
+          this.rig.root.visible = true;
+        }
+      });
   }
 
   public markManualCamera(): void {
@@ -129,6 +221,7 @@ export class PlayerController {
       this.jumpAnticipation = 1.0;
       this.vy = 7.4;
       this.onGround = false;
+      this.glbModel?.playAnim('Jump', 0.1, 1.0, true);
     }
   }
 
@@ -138,17 +231,34 @@ export class PlayerController {
     this.attackTimer = this.attackDuration;
     this.comboStep = (this.comboStep + 1) % 3;
     if (kind === 'danda') this.dandaEquipped = true;
-    // Slight forward combat lunge for punch/kick feel!
     if (!this.activeVehicle) {
       const lunge = kind === 'jump_slam' ? 3.8 : kind === 'kick' ? 2.6 : 1.5;
       this.knockX += Math.sin(this.yaw) * lunge;
       this.knockZ += Math.cos(this.yaw) * lunge;
+      const anim: PlayerAnimName = kind === 'danda' ? 'Danda' : kind === 'kick' || kind === 'jump_slam' ? 'Kick' : 'Punch';
+      this.glbModel?.playAnim(anim, 0.08, 1.15, true);
     }
   }
 
   public applyKnockback(dx: number, dz: number, strength = 6.5): void {
     this.knockX += dx * strength;
     this.knockZ += dz * strength;
+  }
+
+  public findSafeExitPos(v: VehicleDef, world: WorldData, doorOpen: boolean): { x: number; z: number } {
+    const offsets = [
+      { dx: Math.cos(v.yaw) * 1.65, dz: -Math.sin(v.yaw) * 1.65 },
+      { dx: -Math.cos(v.yaw) * 1.65, dz: Math.sin(v.yaw) * 1.65 },
+      { dx: -Math.sin(v.yaw) * 2.1, dz: -Math.cos(v.yaw) * 2.1 },
+      { dx: Math.sin(v.yaw) * 2.1, dz: Math.cos(v.yaw) * 2.1 },
+    ];
+    for (const off of offsets) {
+      const tx = v.x + off.dx;
+      const tz = v.z + off.dz;
+      const res = this.resolveCollisions(tx, tz, world, doorOpen, 0.42);
+      if (Math.hypot(res.x - tx, res.z - tz) < 0.25) return { x: res.x, z: res.z };
+    }
+    return { x: v.x + Math.cos(v.yaw) * 1.45, z: v.z - Math.sin(v.yaw) * 1.45 };
   }
 
   public update(
@@ -168,6 +278,10 @@ export class PlayerController {
     steerSensitivity = 1.0,
     onFootstep?: (sprinting: boolean) => void,
     onLandDust?: () => void,
+    trafficColliders?: Array<{ x: number; z: number; r: number; name: string }>,
+    vehicleHandles?: Map<string, VehicleVisualHandle>,
+    rainSlip = false,
+    onFuelEmpty?: (vehicle: VehicleDef) => void,
   ): void {
     this.applyStage(stage);
     this.manualCamCooldown = Math.max(0, this.manualCamCooldown - dt);
@@ -180,6 +294,7 @@ export class PlayerController {
     const wasOnGround = this.onGround;
 
     const meta = LIFE_STAGE_META[stage];
+    const stageCfg = PLAYER_STAGE_APPEARANCE[stage];
     const mag = Math.hypot(inputX, inputY);
     this.isMoving = mag > 0.08 && !this.isBusy;
 
@@ -197,56 +312,133 @@ export class PlayerController {
     }
 
     if (this.activeVehicle && !this.isBusy) {
-      this.seatBlend = damp(this.seatBlend, 1.0, 14, dt);
+      this.velX = 0;
+      this.velZ = 0;
       const v = this.activeVehicle;
+      const spec = VEHICLE_SPECS[v.kind];
+      const upg = v.upgrades ?? { engine: 0, brakes: 0, tank: 0, body: 0 };
+      const engineMult = 1 + upg.engine * 0.12;
+      const brakeUpgMult = 1 + upg.brakes * 0.18;
+      const tankBurnMult = Math.max(0.45, 1 - upg.tank * 0.18);
+      const bodyDmgMult = Math.max(0.35, 1 - upg.body * 0.22);
+      const usesFuel = v.usesFuel ?? spec.usesFuel;
+      const maxFuel = v.maxFuel ?? spec.maxFuel;
+      if (v.fuel === undefined) v.fuel = maxFuel;
+      if (v.condition === undefined) v.condition = 100;
+
+      const onRoad = world.isOnRoad(v.x, v.z);
+      const surfaceGrip = onRoad === 'pakki' ? 1.0 : onRoad === 'gali' ? spec.galiGrip : spec.offroadGrip;
+      const condPenalty = v.condition < 35 ? 0.62 + (v.condition / 35) * 0.38 : 1.0;
+      const hasFuel = !usesFuel || v.fuel > 0.15;
+
       const throttle = Math.abs(inputY) > 0.06 ? inputY : 0;
       const steer = Math.abs(inputX) > 0.06 ? inputX : 0;
-      const braking = throttle < -0.1 && v.speed > 0.6;
+      const braking = throttle < -0.1 && v.speed > 0.55;
+      const reversing = v.speed < -0.25 || (throttle < -0.1 && v.speed <= 0.55 && hasFuel);
+      this.lastVehicleBraking = braking;
+      this.lastVehicleReversing = reversing;
 
-      // Turbo / Nitro Boost!
-      this.boosting = boostPressed && this.boostFuel > 3 && throttle >= 0;
+      this.boosting = hasFuel && boostPressed && this.boostFuel > 3 && throttle >= 0;
       if (this.boosting) {
-        this.boostFuel = Math.max(0, this.boostFuel - dt * 34);
-        this.camShake = Math.max(this.camShake, 0.12);
+        this.boostFuel = Math.max(0, this.boostFuel - dt * 32);
+        this.camShake = Math.max(this.camShake, 0.11);
       } else {
         this.boostFuel = Math.min(100, this.boostFuel + dt * 16);
       }
 
-      const maxSpd = this.boosting ? v.maxSpeed * 1.44 : v.maxSpeed;
-      const effAccel = this.boosting ? v.accel * 1.85 : v.accel;
+      const baseMax = v.maxSpeed * engineMult * surfaceGrip * condPenalty;
+      const maxSpd = this.boosting ? baseMax * 1.40 : baseMax;
+      const effAccel = (this.boosting ? v.accel * 1.75 : v.accel) * engineMult * condPenalty;
+      const wetFactor = rainSlip ? 0.78 : 1.0;
 
-      if (throttle > 0 || this.boosting) {
+      if (!hasFuel && Math.abs(throttle) > 0.1) {
+        if (Math.abs(v.speed) < 1.2) onFuelEmpty?.(v);
+      }
+
+      if (hasFuel && (throttle > 0 || this.boosting)) {
         const drive = this.boosting ? Math.max(1, throttle) : throttle;
         v.speed += effAccel * drive * dt;
       } else if (throttle < 0) {
-        v.speed += (v.speed > 0.5 ? v.accel * 2.3 : v.accel * 0.65) * throttle * dt;
+        if (v.speed > 0.55) {
+          v.speed += v.accel * spec.brakeMult * brakeUpgMult * wetFactor * throttle * dt;
+        } else if (hasFuel) {
+          v.speed += v.accel * 0.72 * throttle * dt;
+        } else {
+          v.speed *= Math.max(0, 1 - dt * 2.4);
+        }
       } else {
-        v.speed *= Math.max(0, 1 - dt * 2.2);
+        const drag = onRoad === 'pakki' ? 1.85 : onRoad === 'gali' ? 2.3 : 2.9;
+        v.speed *= Math.max(0, 1 - dt * drag);
         if (Math.abs(v.speed) < 0.08) v.speed = 0;
       }
-      v.speed = THREE.MathUtils.clamp(v.speed, -v.maxSpeed * 0.36, maxSpd);
+      v.speed = THREE.MathUtils.clamp(v.speed, -baseMax * spec.reverseRatio, maxSpd);
 
-      if (Math.abs(v.speed) > 0.25) {
-        const dirSign = v.speed >= 0 ? 1 : -1;
-        v.yaw -= steer * v.turnRate * steerSensitivity * dirSign * Math.min(1, Math.abs(v.speed) / 4.2) * dt;
+      // Realistic fuel burn while driving motorized vehicles
+      if (usesFuel && Math.abs(v.speed) > 0.4) {
+        const speedRatioBurn = Math.min(1.2, Math.abs(v.speed) / Math.max(1, v.maxSpeed));
+        const boostMult = this.boosting ? 1.9 : 1.0;
+        const prevFuel = v.fuel;
+        v.fuel = Math.max(0, v.fuel - spec.fuelBurnPerSec * speedRatioBurn * boostMult * tankBurnMult * dt);
+        if (prevFuel > 0.15 && v.fuel <= 0.15) {
+          onFuelEmpty?.(v);
+        }
       }
 
-      const vx = Math.sin(v.yaw) * v.speed * dt;
-      const vz = Math.cos(v.yaw) * v.speed * dt;
-      const vRad = v.kind === 'tractor' ? 1.28 : v.kind === 'auto' ? 0.98 : 0.72;
+      // Vehicle-specific turning with speed scaling & brake/tyre upgrade grip
+      const targetSteerAngle = -steer * 0.42;
+      v.steerAngle = damp(v.steerAngle ?? 0, targetSteerAngle, 12, dt);
+      if (Math.abs(v.speed) > 0.22) {
+        const dirSign = v.speed >= 0 ? 1 : -1;
+        const turnUpg = 1 + upg.brakes * 0.08;
+        const gripTurn = rainSlip ? 0.88 : 1.0;
+        v.yaw -= steer * v.turnRate * turnUpg * gripTurn * steerSensitivity * dirSign * Math.min(1, Math.abs(v.speed) / 4.0) * dt;
+      }
+
+      const distMove = v.speed * dt;
+      const vx = Math.sin(v.yaw) * distMove;
+      const vz = Math.cos(v.yaw) * distMove;
+      const vRad = v.colliderRadius ?? spec.colliderRadius;
       const rawX = v.x + vx;
       const rawZ = v.z + vz;
       const next = this.resolveCollisions(rawX, rawZ, world, doorOpen, vRad);
-      if (Math.hypot(next.x - rawX, next.z - rawZ) > 0.04 && Math.abs(v.speed) > 2.2) {
-        const heavy = Math.abs(v.speed) > 9.0;
+      if (Math.hypot(next.x - rawX, next.z - rawZ) > 0.04 && Math.abs(v.speed) > 2.0) {
+        const heavy = Math.abs(v.speed) > 8.5;
         this.camShake = Math.max(this.camShake, heavy ? 0.55 : 0.25);
+        v.condition = Math.max(5, v.condition - (heavy ? 5.5 : 2.0) * bodyDmgMult);
         onBump?.('wall', 'Deewar', heavy, next.x, next.z);
-        v.speed = -v.speed * 0.25;
+        v.speed = -v.speed * 0.24;
       }
       v.x = next.x;
       v.z = next.z;
 
-      // Solid vehicle <-> Badmash / Villagers collisions
+      // Collisions against AI traffic vehicles & other parked vehicles
+      const checkVehHit = (ox: number, oz: number, or: number, label: string) => {
+        const dx = v.x - ox;
+        const dz = v.z - oz;
+        const d = Math.hypot(dx, dz);
+        const minD = vRad + or;
+        if (d < minD && d > 0.01) {
+          const push = minD - d + 0.06;
+          v.x += (dx / d) * push;
+          v.z += (dz / d) * push;
+          if (Math.abs(v.speed) > 2.2) {
+            const heavy = Math.abs(v.speed) > 7.5;
+            this.camShake = Math.max(this.camShake, heavy ? 0.5 : 0.22);
+            v.condition = Math.max(5, (v.condition ?? 100) - (heavy ? 4.8 : 1.6) * bodyDmgMult);
+            onBump?.('vehicle', label, heavy, (v.x + ox) * 0.5, (v.z + oz) * 0.5);
+            v.speed = -v.speed * 0.22;
+          }
+        }
+      };
+      if (trafficColliders) {
+        for (const tc of trafficColliders) checkVehHit(tc.x, tc.z, tc.r, tc.name);
+      }
+      for (const other of world.vehicles) {
+        if (other.id === v.id) continue;
+        const os = VEHICLE_SPECS[other.kind];
+        checkVehHit(other.x, other.z, other.colliderRadius ?? os.colliderRadius, other.name);
+      }
+
       if (Math.abs(v.speed) > 1.0) {
         for (const bm of world.badmashSeeds) {
           if (bm.defeated) continue;
@@ -281,92 +473,115 @@ export class PlayerController {
       this.y = 0;
       this.vy = 0;
       this.onGround = true;
-      speedNorm = Math.abs(v.speed) / v.maxSpeed;
-      this.isMoving = Math.abs(v.speed) > 0.3;
+      speedNorm = Math.abs(v.speed) / Math.max(1, v.maxSpeed);
+      this.isMoving = Math.abs(v.speed) > 0.25;
 
       const vm = vehicleMeshes.get(v.id);
+      const vh = vehicleHandles?.get(v.id);
+      const leanTarget = spec.leanFactor > 0 ? -steer * spec.leanFactor * Math.min(1, speedNorm) : 0;
       if (vm) {
-        const onRoad = world.isOnRoad(v.x, v.z);
         const bump = this.isMoving ? Math.sin(elapsed * 22) * (onRoad === 'pakki' ? 0.008 : onRoad === 'gali' ? 0.028 : 0.044) * speedNorm : 0;
         vm.position.set(v.x, bump, v.z);
         vm.rotation.y = v.yaw;
-        const leanTarget = v.kind === 'cycle' || v.kind === 'bike' ? -steer * 0.26 * Math.min(1, speedNorm) : 0;
         vm.rotation.z = damp(vm.rotation.z, leanTarget, 9, dt);
-        vm.children.forEach((ch) => {
-          if (ch.name === 'wheel_f' || ch.name === 'wheel_r') {
-            ch.rotation.x += v.speed * dt * 2.2;
-          } else if (ch.name === 'brake_light') {
-            const mat = (ch as THREE.Mesh).material as THREE.MeshStandardMaterial;
-            mat.emissiveIntensity = braking ? 2.6 : 0.45;
-          }
-        });
+        if (vh) {
+          vh.updateMotion(distMove, v.wheelRadius ?? spec.wheelRadius, v.steerAngle ?? 0, v.kind === 'cycle' ? distMove * 3.1 : 0);
+        } else {
+          vm.children.forEach((ch) => {
+            if (ch.name === 'wheel_f' || ch.name === 'wheel_r') {
+              ch.rotation.x += distMove / Math.max(0.24, spec.wheelRadius);
+            } else if (ch.name === 'brake_light') {
+              const mat = (ch as THREE.Mesh).material as THREE.MeshStandardMaterial;
+              mat.emissiveIntensity = braking ? 2.6 : reversing ? 1.5 : 0.45;
+            }
+          });
+        }
       }
 
       if (this.manualCamCooldown <= 0 && Math.abs(v.speed) > 0.8) {
-        const desiredCam = v.yaw + Math.PI;
+        const desiredCam = v.speed < -0.5 ? v.yaw : v.yaw + Math.PI;
         let diff = desiredCam - this.camYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.camYaw += diff * Math.min(1, dt * 4.5);
+        this.camYaw += diff * Math.min(1, dt * (v.speed < -0.5 ? 2.2 : 4.5));
       }
 
-      // Exact per-vehicle seating alignment (scaled cleanly across Bachpan -> Budhapa)
-      const sc = this.rig.root.scale.y || 1;
+      const sc = meta.heightScale;
       const seatPose =
         v.kind === 'cycle'
-          ? { seatTop: 1.11, seatZ: -0.34, torsoX: 0.24, legX: -0.78, kneeX: 0.94, spread: 0.14, armX: -1.16, elbowX: -0.3, ankleX: -0.15 }
+          ? { seatTop: spec.seatTop, seatZ: spec.seatZ, torsoX: 0.24, legX: -0.78, kneeX: 0.94, spread: 0.14, armX: -1.16, elbowX: -0.3, ankleX: -0.15 }
           : v.kind === 'bike'
-            ? { seatTop: 0.89, seatZ: -0.30, torsoX: 0.18, legX: -0.92, kneeX: 1.14, spread: 0.16, armX: -1.04, elbowX: -0.34, ankleX: -0.18 }
+            ? { seatTop: spec.seatTop, seatZ: spec.seatZ, torsoX: 0.18, legX: -0.92, kneeX: 1.14, spread: 0.16, armX: -1.04, elbowX: -0.34, ankleX: -0.18 }
             : v.kind === 'auto'
-              ? { seatTop: 0.96, seatZ: 0.34, torsoX: 0.04, legX: -1.06, kneeX: 1.05, spread: 0.12, armX: -0.9, elbowX: -0.42, ankleX: 0.08 }
-              : { seatTop: 1.72, seatZ: -0.76, torsoX: 0.08, legX: -1.12, kneeX: 1.02, spread: 0.15, armX: -1.05, elbowX: -0.36, ankleX: 0.05 };
+              ? { seatTop: spec.seatTop, seatZ: spec.seatZ, torsoX: 0.04, legX: -1.06, kneeX: 1.05, spread: 0.12, armX: -0.9, elbowX: -0.42, ankleX: 0.08 }
+              : v.kind === 'car'
+                ? { seatTop: spec.seatTop, seatZ: spec.seatZ, torsoX: 0.05, legX: -1.18, kneeX: 1.08, spread: 0.12, armX: -0.92, elbowX: -0.38, ankleX: 0.05 }
+                : v.kind === 'pickup'
+                  ? { seatTop: spec.seatTop, seatZ: spec.seatZ, torsoX: 0.05, legX: -1.15, kneeX: 1.06, spread: 0.13, armX: -0.95, elbowX: -0.36, ankleX: 0.05 }
+                  : { seatTop: spec.seatTop, seatZ: spec.seatZ, torsoX: 0.08, legX: -1.12, kneeX: 1.02, spread: 0.15, armX: -1.05, elbowX: -0.36, ankleX: 0.05 };
 
-      const seatedY = seatPose.seatTop + 0.10 * sc;
-      const pedalBob = v.kind === 'cycle' && this.isMoving ? Math.sin(elapsed * 10 * Math.max(0.5, speedNorm)) * 0.25 : 0;
-      const steerTwist = steer * 0.18;
-
-      this.rig.bodyGroup.position.x = damp(this.rig.bodyGroup.position.x, 0, 14, dt);
-      this.rig.bodyGroup.position.y = damp(this.rig.bodyGroup.position.y, seatedY / sc, 16, dt);
-      this.rig.bodyGroup.position.z = damp(this.rig.bodyGroup.position.z, seatPose.seatZ / sc, 16, dt);
-      this.rig.bodyGroup.rotation.x = damp(this.rig.bodyGroup.rotation.x, 0, 12, dt);
-      this.rig.bodyGroup.rotation.y = damp(this.rig.bodyGroup.rotation.y, 0, 12, dt);
-      this.rig.bodyGroup.rotation.z = damp(this.rig.bodyGroup.rotation.z, -steer * 0.08 * speedNorm, 10, dt);
-
-      this.rig.spinePivot.rotation.x = damp(this.rig.spinePivot.rotation.x, seatPose.torsoX + (this.boosting ? 0.14 : 0), 12, dt);
-      this.rig.spinePivot.rotation.y = damp(this.rig.spinePivot.rotation.y, steerTwist * 0.35, 10, dt);
-      this.rig.spinePivot.rotation.z = damp(this.rig.spinePivot.rotation.z, 0, 10, dt);
-      this.rig.neckPivot.rotation.x = damp(this.rig.neckPivot.rotation.x, -seatPose.torsoX * 0.72, 10, dt);
-      this.rig.neckPivot.rotation.y = damp(this.rig.neckPivot.rotation.y, -steerTwist * 0.65, 10, dt);
-
-      this.rig.legLPivot.position.x = seatPose.spread;
-      this.rig.legRPivot.position.x = -seatPose.spread;
-      this.rig.legLPivot.rotation.x = damp(this.rig.legLPivot.rotation.x, seatPose.legX + pedalBob, 14, dt);
-      this.rig.legRPivot.rotation.x = damp(this.rig.legRPivot.rotation.x, seatPose.legX - pedalBob, 14, dt);
-      this.rig.kneeLPivot.rotation.x = damp(this.rig.kneeLPivot.rotation.x, seatPose.kneeX - pedalBob * 0.5, 14, dt);
-      this.rig.kneeRPivot.rotation.x = damp(this.rig.kneeRPivot.rotation.x, seatPose.kneeX + pedalBob * 0.5, 14, dt);
-      this.rig.ankleLPivot.rotation.x = damp(this.rig.ankleLPivot.rotation.x, seatPose.ankleX, 12, dt);
-      this.rig.ankleRPivot.rotation.x = damp(this.rig.ankleRPivot.rotation.x, seatPose.ankleX, 12, dt);
-
-      this.rig.armLPivot.rotation.x = damp(this.rig.armLPivot.rotation.x, seatPose.armX, 14, dt);
-      this.rig.armRPivot.rotation.x = damp(this.rig.armRPivot.rotation.x, seatPose.armX, 14, dt);
-      this.rig.armLPivot.rotation.z = damp(this.rig.armLPivot.rotation.z, steerTwist * 0.35 + 0.08, 12, dt);
-      this.rig.armRPivot.rotation.z = damp(this.rig.armRPivot.rotation.z, steerTwist * 0.35 - 0.08, 12, dt);
-      this.rig.elbowLPivot.rotation.x = damp(this.rig.elbowLPivot.rotation.x, seatPose.elbowX, 14, dt);
-      this.rig.elbowRPivot.rotation.x = damp(this.rig.elbowRPivot.rotation.x, seatPose.elbowX, 14, dt);
-      this.rig.wristLPivot.rotation.x = damp(this.rig.wristLPivot.rotation.x, 0.25, 12, dt);
-      this.rig.wristRPivot.rotation.x = damp(this.rig.wristRPivot.rotation.x, 0.25, 12, dt);
-
-      this.rig.dandaMesh.visible = false;
-      this.rig.caneMesh.visible = false;
-      this.rig.shadowBlob.visible = false;
+      // Animate GLB model on exact vehicle saddle (hide driver softly inside closed car/pickup cab if needed? keep visible through glass!)
+      if (this.glbModel) {
+        const gm = this.glbModel;
+        const seatedRootY = seatPose.seatTop + 0.10 * sc - stageCfg.hipRestY;
+        const seatX = v.kind === 'car' || v.kind === 'pickup' ? -0.32 : 0; // Indian right-hand drive sits on left/right inside cab (facing +Z, right side is -X!)
+        gm.root.position.x = damp(gm.root.position.x, seatX, 16, dt);
+        gm.root.position.y = damp(gm.root.position.y, seatedRootY, 16, dt);
+        gm.root.position.z = damp(gm.root.position.z, seatPose.seatZ, 16, dt);
+        gm.root.rotation.z = damp(gm.root.rotation.z, leanTarget * 0.65, 10, dt);
+        gm.dandaProp.visible = false;
+        gm.caneProp.visible = false;
+        gm.shadowBlob.visible = false;
+        // Scale down slightly inside closed cabins so head doesn't poke through roof
+        gm.root.scale.setScalar(v.kind === 'car' ? 0.78 : v.kind === 'pickup' ? 0.84 : 1.0);
+        if (v.kind === 'cycle') {
+          const pedalRate = this.isMoving ? Math.max(0.45, speedNorm * 1.45) : 0.0;
+          gm.playAnim('RideCycle', 0.18, pedalRate);
+          if (!this.isMoving && gm.actions.RideCycle) {
+            gm.actions.RideCycle.setEffectiveTimeScale(0);
+          }
+        } else {
+          gm.playAnim('SitVehicle', 0.18, 1.0);
+        }
+        gm.mixer.update(dt);
+        gm.setTalkingPulse(this.talking, elapsed);
+      } else {
+        // Fallback procedural rig vehicle pose
+        const seatedY = seatPose.seatTop + 0.10 * sc;
+        const pedalBob = v.kind === 'cycle' && this.isMoving ? Math.sin(elapsed * 10 * Math.max(0.5, speedNorm)) * 0.25 : 0;
+        const steerTwist = steer * 0.18;
+        this.rig.bodyGroup.position.x = damp(this.rig.bodyGroup.position.x, v.kind === 'car' || v.kind === 'pickup' ? -0.32 / sc : 0, 14, dt);
+        this.rig.bodyGroup.position.y = damp(this.rig.bodyGroup.position.y, seatedY / sc, 16, dt);
+        this.rig.bodyGroup.position.z = damp(this.rig.bodyGroup.position.z, seatPose.seatZ / sc, 16, dt);
+        this.rig.bodyGroup.rotation.set(0, 0, -steer * 0.08 * speedNorm);
+        this.rig.spinePivot.rotation.set(seatPose.torsoX + (this.boosting ? 0.14 : 0), steerTwist * 0.35, 0);
+        this.rig.legLPivot.position.x = seatPose.spread;
+        this.rig.legRPivot.position.x = -seatPose.spread;
+        this.rig.legLPivot.rotation.x = seatPose.legX + pedalBob;
+        this.rig.legRPivot.rotation.x = seatPose.legX - pedalBob;
+        this.rig.kneeLPivot.rotation.x = seatPose.kneeX - pedalBob * 0.5;
+        this.rig.kneeRPivot.rotation.x = seatPose.kneeX + pedalBob * 0.5;
+        this.rig.armLPivot.rotation.x = seatPose.armX;
+        this.rig.armRPivot.rotation.x = seatPose.armX;
+        this.rig.elbowLPivot.rotation.x = seatPose.elbowX;
+        this.rig.elbowRPivot.rotation.x = seatPose.elbowX;
+        this.rig.dandaMesh.visible = false;
+        this.rig.caneMesh.visible = false;
+        this.rig.shadowBlob.visible = false;
+      }
     } else {
+      this.lastVehicleBraking = false;
+      this.lastVehicleReversing = false;
       this.boosting = false;
       this.boostFuel = Math.min(100, this.boostFuel + dt * 16);
-      this.seatBlend = damp(this.seatBlend, 0.0, 14, dt);
-      this.rig.shadowBlob.visible = true;
+      if (this.glbModel) {
+        this.glbModel.root.position.x = damp(this.glbModel.root.position.x, 0, 14, dt);
+        this.glbModel.root.scale.setScalar(1.0);
+      }
 
-      // ON-FOOT MOVEMENT
-      let targetSpeed = 0;
+      // ON-FOOT MOVEMENT with smooth acceleration & deceleration
+      let targetVx = 0;
+      let targetVz = 0;
       if (this.isMoving) {
         const fwdX = -Math.sin(this.camYaw);
         const fwdZ = -Math.cos(this.camYaw);
@@ -381,110 +596,120 @@ export class PlayerController {
 
         isRunningNow = !this.blocking && (sprinting || mag > 0.88);
         const baseSpeed = this.blocking ? 2.4 : isRunningNow ? 8.3 : 5.1;
-        targetSpeed = baseSpeed * meta.speedMult * Math.min(1, mag);
-
-        const resolved = this.resolveCollisions(this.x + dirX * targetSpeed * dt, this.z + dirZ * targetSpeed * dt, world, doorOpen, this.radius);
-        this.x = resolved.x;
-        this.z = resolved.z;
+        const targetSpeed = baseSpeed * meta.speedMult * Math.min(1, mag);
+        targetVx = dirX * targetSpeed;
+        targetVz = dirZ * targetSpeed;
 
         const targetYaw = Math.atan2(dirX, dirZ);
         let diff = targetYaw - this.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         yawDelta = diff;
-        this.yaw += diff * Math.min(1, dt * 13);
+        this.yaw += diff * (1 - Math.exp(-12.5 * dt));
 
         if (this.manualCamCooldown <= 0 && Math.abs(inputX) > 0.25 && inputY > 0.15) {
           this.camYaw -= inputX * dt * 1.35;
         }
       }
 
-      // Smooth velocity + distance-synced foot phase (zero foot sliding!)
+      const accelRate = this.isMoving ? 15.0 : 12.0;
+      this.velX = damp(this.velX, targetVx, accelRate, dt);
+      this.velZ = damp(this.velZ, targetVz, accelRate, dt);
+      if (Math.hypot(this.velX, this.velZ) > 0.05) {
+        const resolved = this.resolveCollisions(this.x + this.velX * dt, this.z + this.velZ * dt, world, doorOpen, this.radius);
+        this.x = resolved.x;
+        this.z = resolved.z;
+      }
+
+      // Distance-synced foot phase (zero foot sliding!)
       const distMoved = Math.hypot(this.x - prevX, this.z - prevZ);
-      this.smoothSpeed = damp(this.smoothSpeed, this.isMoving ? targetSpeed : 0, 11, dt);
-      const strideLen = isRunningNow ? 2.35 : 1.52;
-      if (this.onGround && distMoved > 0.002 && this.isMoving) {
+      this.smoothSpeed = Math.hypot(this.velX, this.velZ);
+      const strideLen = isRunningNow ? stageCfg.strideRun : stageCfg.strideWalk;
+      if (this.onGround && distMoved > 0.002 && this.smoothSpeed > 0.35) {
         this.animPhase += (distMoved / strideLen) * Math.PI * 2;
         const curSin = Math.sin(this.animPhase);
-        // Trigger footstep exactly as each foot swings through ground contact!
         if ((this.lastSinPhase < 0 && curSin >= 0) || (this.lastSinPhase > 0 && curSin <= 0)) {
           onFootstep?.(isRunningNow);
         }
         this.lastSinPhase = curSin;
-      } else if (!this.isMoving && this.onGround) {
+      } else if (this.onGround) {
         this.lastSinPhase = Math.sin(this.animPhase);
       }
 
-      // Solid On-Foot Player <-> Villagers, Badmash, Parked Vehicles, Cows & Dogs
-      for (const n of world.npcSeeds) {
-        const dx = this.x - n.x;
-        const dz = this.z - n.z;
-        const minD = this.radius + 0.38;
-        const d = Math.hypot(dx, dz);
-        if (d < minD && d > 0.001) {
-          const push = (minD - d) * 0.55;
-          this.x += (dx / d) * push;
-          this.z += (dz / d) * push;
-          n.x -= (dx / d) * push * 0.8;
-          n.z -= (dz / d) * push * 0.8;
-          if (this.isMoving && sprinting) onBump?.('npc', n.name, false, n.x, n.z);
+      // Solid On-Foot Collisions: skipped inside isolated reusable interior templates
+      if (!this.templateBounds) {
+        for (const n of world.npcSeeds) {
+          const dx = this.x - n.x;
+          const dz = this.z - n.z;
+          const minD = this.radius + 0.38;
+          const d = Math.hypot(dx, dz);
+          if (d < minD && d > 0.001) {
+            const push = (minD - d) * 0.55;
+            this.x += (dx / d) * push;
+            this.z += (dz / d) * push;
+            n.x -= (dx / d) * push * 0.8;
+            n.z -= (dz / d) * push * 0.8;
+            if (this.isMoving && sprinting) onBump?.('npc', n.name, false, n.x, n.z);
+          }
         }
-      }
-      for (const bm of world.badmashSeeds) {
-        if (bm.defeated) continue;
-        const dx = this.x - bm.x;
-        const dz = this.z - bm.z;
-        const minD = this.radius + (bm.isBoss ? 0.55 : 0.42);
-        const d = Math.hypot(dx, dz);
-        if (d < minD && d > 0.001) {
-          const push = (minD - d) * 0.55;
-          this.x += (dx / d) * push;
-          this.z += (dz / d) * push;
-          bm.x -= (dx / d) * push * 0.5;
-          bm.z -= (dz / d) * push * 0.5;
+        for (const bm of world.badmashSeeds) {
+          if (bm.defeated) continue;
+          const dx = this.x - bm.x;
+          const dz = this.z - bm.z;
+          const minD = this.radius + (bm.isBoss ? 0.55 : 0.42);
+          const d = Math.hypot(dx, dz);
+          if (d < minD && d > 0.001) {
+            const push = (minD - d) * 0.55;
+            this.x += (dx / d) * push;
+            this.z += (dz / d) * push;
+            bm.x -= (dx / d) * push * 0.5;
+            bm.z -= (dz / d) * push * 0.5;
+          }
         }
-      }
-      for (const v of world.vehicles) {
-        const vr = v.kind === 'tractor' ? 1.35 : v.kind === 'auto' ? 1.05 : 0.65;
-        const dx = this.x - v.x;
-        const dz = this.z - v.z;
-        const minD = this.radius + vr;
-        const d = Math.hypot(dx, dz);
-        if (d < minD && d > 0.001) {
-          this.x = v.x + (dx / d) * minD;
-          this.z = v.z + (dz / d) * minD;
+        for (const v of world.vehicles) {
+          const vr = v.kind === 'tractor' ? 1.35 : v.kind === 'auto' ? 1.05 : 0.65;
+          const dx = this.x - v.x;
+          const dz = this.z - v.z;
+          const minD = this.radius + vr;
+          const d = Math.hypot(dx, dz);
+          if (d < minD && d > 0.001) {
+            this.x = v.x + (dx / d) * minD;
+            this.z = v.z + (dz / d) * minD;
+          }
         }
-      }
-      for (const c of world.cows) {
-        const dx = this.x - c.x;
-        const dz = this.z - c.z;
-        const minD = this.radius + 0.92;
-        const d = Math.hypot(dx, dz);
-        if (d < minD && d > 0.001) {
-          this.x = c.x + (dx / d) * minD;
-          this.z = c.z + (dz / d) * minD;
+        for (const c of world.cows) {
+          const dx = this.x - c.x;
+          const dz = this.z - c.z;
+          const minD = this.radius + 0.92;
+          const d = Math.hypot(dx, dz);
+          if (d < minD && d > 0.001) {
+            this.x = c.x + (dx / d) * minD;
+            this.z = c.z + (dz / d) * minD;
+          }
         }
-      }
-      for (const dog of world.dogs) {
-        const dx = this.x - dog.x;
-        const dz = this.z - dog.z;
-        const minD = this.radius + 0.42;
-        const d = Math.hypot(dx, dz);
-        if (d < minD && d > 0.001) {
-          dog.x = this.x - (dx / d) * minD;
-          dog.z = this.z - (dz / d) * minD;
+        for (const dog of world.dogs) {
+          const dx = this.x - dog.x;
+          const dz = this.z - dog.z;
+          const minD = this.radius + 0.42;
+          const d = Math.hypot(dx, dz);
+          if (d < minD && d > 0.001) {
+            dog.x = this.x - (dx / d) * minD;
+            dog.z = this.z - (dz / d) * minD;
+          }
         }
       }
 
-      // Gravity & landing squash trigger
+      const floorY = this.templateBounds ? this.templateBounds.originY : 0;
       if (!this.onGround) {
         this.vy -= 18 * dt;
         this.y += this.vy * dt;
-        if (this.y <= 0) {
-          this.y = 0;
+        if (this.y <= floorY) {
+          this.y = floorY;
           this.vy = 0;
           this.onGround = true;
         }
+      } else {
+        this.y = floorY;
       }
       if (!wasOnGround && this.onGround) {
         this.landSquash = 1.0;
@@ -492,213 +717,84 @@ export class PlayerController {
         onFootstep?.(true);
       }
 
-      // Blended locomotion weights
-      const moveTarget = this.isMoving && this.onGround ? Math.min(1, this.smoothSpeed / 4.2) : 0;
-      const runTarget = isRunningNow && this.isMoving && this.onGround ? 1 : 0;
-      this.moveBlend = damp(this.moveBlend, moveTarget, 10, dt);
-      this.runBlend = damp(this.runBlend, runTarget, 8, dt);
-      this.airBlend = damp(this.airBlend, this.onGround ? 0 : 1, 14, dt);
-      this.blockBlend = damp(this.blockBlend, this.blocking ? 1 : 0, 14, dt);
-      const leanTarget = THREE.MathUtils.clamp(-yawDelta * 0.28 * (0.4 + this.runBlend * 0.9), -0.18, 0.18);
+      const leanTarget = THREE.MathUtils.clamp(-yawDelta * 0.28 * (0.4 + Math.min(1, this.smoothSpeed / 6)), -0.16, 0.16);
       this.turnLean = damp(this.turnLean, leanTarget, 10, dt);
 
-      // Update contact shadow directly beneath feet even during jumps
-      const shScale = Math.max(0.55, 1.0 - this.y * 0.22);
-      this.rig.shadowBlob.position.y = -this.y / (this.rig.root.scale.y || 1) + 0.018;
-      this.rig.shadowBlob.scale.set(shScale, shScale, 1);
-      (this.rig.shadowBlob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.2, 0.72 - this.y * 0.2);
-
-      // Reset hip X spread smoothly from vehicles
-      this.rig.legLPivot.position.x = damp(this.rig.legLPivot.position.x, 0.105, 14, dt);
-      this.rig.legRPivot.position.x = damp(this.rig.legRPivot.position.x, -0.105, 14, dt);
-      this.rig.bodyGroup.position.z = damp(this.rig.bodyGroup.position.z, 0, 14, dt);
-
-      // Stride waveforms
-      const sinP = Math.sin(this.animPhase);
-      const cosP = Math.cos(this.animPhase);
-      const ampLeg = (0.56 + this.runBlend * 0.34) * this.moveBlend;
-      const hunch = stage === 'budhapa' ? 0.13 : 0;
-
-      // Idle breathing & relaxed subtle weight shift
-      const breath = Math.sin(elapsed * 2.15);
-      const weightShift = Math.sin(elapsed * 0.7) * 0.016 * (1 - this.moveBlend);
-      const headIdleYaw = Math.sin(elapsed * 0.58) * 0.08 * (1 - this.moveBlend);
-      const landDip = Math.sin(this.landSquash * Math.PI) * 0.11;
-      const takeoffDip = Math.sin(this.jumpAnticipation * Math.PI) * 0.05;
-
-      // Hip / BodyGroup targets
-      const gaitBob = Math.abs(sinP) * (0.045 + this.runBlend * 0.045) * this.moveBlend;
-      const hipY = 0.90 + gaitBob + breath * 0.008 * (1 - this.moveBlend) - landDip - takeoffDip;
-      const hipX = weightShift + cosP * 0.014 * this.moveBlend;
-      const hipRotX = (0.05 + this.runBlend * 0.11) * this.moveBlend + hunch + landDip * 0.6;
-      const hipRotY = sinP * (0.065 + this.runBlend * 0.055) * this.moveBlend;
-      const hipRotZ = this.turnLean + cosP * 0.032 * this.moveBlend;
-
-      // Spine counter-rotation & subtle breathing expansion
-      const spineRotX = this.runBlend * 0.08 + breath * 0.018 * (1 - this.moveBlend);
-      const spineRotY = -sinP * (0.11 + this.runBlend * 0.09) * this.moveBlend;
-      const spineRotZ = -this.turnLean * 0.35 - cosP * 0.024 * this.moveBlend;
-
-      this.rig.chestGroup.scale.set(
-        1 + breath * 0.008,
-        1 + breath * 0.012 - landDip * 0.25,
-        1 + breath * 0.01,
-      );
-
-      // Leg stride + heel-to-toe ankle roll
-      let legLX = sinP * ampLeg;
-      let legRX = -sinP * ampLeg;
-      let kneeLX = (Math.max(0, sinP) * (0.68 + this.runBlend * 0.35) + Math.max(0, -cosP) * 0.18) * this.moveBlend + landDip * 2.2;
-      let kneeRX = (Math.max(0, -sinP) * (0.68 + this.runBlend * 0.35) + Math.max(0, cosP) * 0.18) * this.moveBlend + landDip * 2.2;
-      let ankleLX = (-sinP * 0.32 - Math.max(0, cosP) * 0.12) * this.moveBlend;
-      let ankleRX = (sinP * 0.32 - Math.max(0, -cosP) * 0.12) * this.moveBlend;
-
-      // Airborne jump tuck pose blended smoothly by airBlend
-      if (this.airBlend > 0.02) {
-        const airRise = THREE.MathUtils.clamp(this.vy / 7.4, -1, 1);
-        legLX = THREE.MathUtils.lerp(legLX, -0.58 - airRise * 0.28, this.airBlend);
-        legRX = THREE.MathUtils.lerp(legRX, 0.28 - airRise * 0.16, this.airBlend);
-        kneeLX = THREE.MathUtils.lerp(kneeLX, 0.92, this.airBlend);
-        kneeRX = THREE.MathUtils.lerp(kneeRX, 0.52, this.airBlend);
-        ankleLX = THREE.MathUtils.lerp(ankleLX, 0.32, this.airBlend);
-        ankleRX = THREE.MathUtils.lerp(ankleRX, 0.38, this.airBlend);
-      }
-
-      // Arms natural counter-swing + elbow bend + gentle idle hang
-      const armAmp = (0.58 + this.runBlend * 0.36) * this.moveBlend;
-      let armLX = stage === 'budhapa' && !this.dandaEquipped ? -0.34 : -sinP * armAmp - 0.06;
-      let armRX = this.dandaEquipped ? -0.52 : sinP * armAmp - 0.06;
-      let armLZ = 0.06 + Math.abs(breath) * 0.015;
-      let armRZ = -0.06 - Math.abs(breath) * 0.015;
-      let elbowLX = -0.18 - (0.25 + this.runBlend * 0.65) * this.moveBlend - Math.max(0, -sinP) * 0.32 * this.moveBlend;
-      let elbowRX = this.dandaEquipped
-        ? -0.34
-        : -0.18 - (0.25 + this.runBlend * 0.65) * this.moveBlend - Math.max(0, sinP) * 0.32 * this.moveBlend;
-      let wristLX = 0;
-      let wristRX = 0;
-
-      if (this.airBlend > 0.02) {
-        armLX = THREE.MathUtils.lerp(armLX, -0.95, this.airBlend);
-        armRX = THREE.MathUtils.lerp(armRX, -0.95, this.airBlend);
-        armLZ = THREE.MathUtils.lerp(armLZ, 0.38, this.airBlend);
-        armRZ = THREE.MathUtils.lerp(armRZ, -0.38, this.airBlend);
-        elbowLX = THREE.MathUtils.lerp(elbowLX, -0.6, this.airBlend);
-        elbowRX = THREE.MathUtils.lerp(elbowRX, -0.6, this.airBlend);
-      }
-
-      // Apply locomotion smoothly (non-combat baseline)
-      let tBodyX = hipX;
-      let tBodyY = hipY;
-      let tBodyRotX = hipRotX;
-      let tBodyRotY = hipRotY;
-      let tBodyRotZ = hipRotZ;
-      let tSpineX = spineRotX;
-      let tSpineY = spineRotY;
-      let tSpineZ = spineRotZ;
-      let tNeckX = -hunch * 0.55;
-      let tNeckY = headIdleYaw - spineRotY * 0.4;
-
-      this.rig.dandaMesh.visible = this.dandaEquipped;
-      this.rig.caneMesh.visible = stage === 'budhapa' && !this.dandaEquipped;
-
-      if (this.blockBlend > 0.05 && this.attackTimer <= 0) {
-        armLX = THREE.MathUtils.lerp(armLX, -1.62, this.blockBlend);
-        armRX = THREE.MathUtils.lerp(armRX, -1.62, this.blockBlend);
-        armLZ = THREE.MathUtils.lerp(armLZ, -0.32, this.blockBlend);
-        armRZ = THREE.MathUtils.lerp(armRZ, 0.32, this.blockBlend);
-        elbowLX = THREE.MathUtils.lerp(elbowLX, -0.58, this.blockBlend);
-        elbowRX = THREE.MathUtils.lerp(elbowRX, -0.58, this.blockBlend);
-        tSpineX += 0.14 * this.blockBlend;
-      }
-
       if (this.attackTimer > 0) {
-        this.attackTimer -= dt;
-        const p = 1 - Math.max(0, this.attackTimer / this.attackDuration);
-        const snap = Math.sin(p * Math.PI);
-        if (this.attackKind === 'punch') {
-          if (this.comboStep === 1) {
-            tSpineY = -0.52 * snap;
-            armLX = -1.72 * snap;
-            elbowLX = -0.15 * snap;
-            armRX = -0.55;
-            elbowRX = -1.2;
-          } else if (this.comboStep === 2) {
-            tSpineY = 0.55 * snap;
-            armRX = -1.76 * snap;
-            elbowRX = -0.12 * snap;
-            armLX = -0.55;
-            elbowLX = -1.2;
-          } else {
-            tBodyRotX = -0.18 * snap;
-            tSpineY = 0.35 * snap;
-            armRX = -2.35 * snap;
-            elbowRX = -0.95 * snap;
-            wristRX = -0.3 * snap;
-          }
-        } else if (this.attackKind === 'kick') {
-          tBodyRotX = -0.26 * snap;
-          tSpineY = 0.32 * snap;
-          legRX = -1.72 * snap;
-          kneeRX = 0.15 * snap;
-          ankleRX = 0.25 * snap;
-          armLX = -0.82 * snap;
-          armRX = 0.5 * snap;
-        } else if (this.attackKind === 'jump_slam') {
-          tBodyRotX = -0.32 + p * 0.85;
-          legLX = -1.2 * snap;
-          legRX = -1.55 * snap;
-          armRX = -2.4 + p * 2.2;
-          armLX = -1.1 * snap;
-        } else {
-          if (this.comboStep === 0) {
-            tSpineX = (p - 0.3) * 0.62;
-            armRX = -2.75 + p * 2.55;
-            armRZ = -0.15;
-            elbowRX = -0.25;
-          } else {
-            tSpineY = (p - 0.5) * 1.65;
-            armRX = -1.35;
-            armRZ = -(p - 0.5) * 2.15;
-            elbowRX = -0.22;
-          }
-        }
+        this.attackTimer = Math.max(0, this.attackTimer - dt);
       } else {
         this.attackKind = 'none';
       }
 
-      const animK = this.attackTimer > 0 ? 22 : 14;
-      this.rig.bodyGroup.position.x = damp(this.rig.bodyGroup.position.x, tBodyX, animK, dt);
-      this.rig.bodyGroup.position.y = damp(this.rig.bodyGroup.position.y, tBodyY, animK, dt);
-      this.rig.bodyGroup.rotation.x = damp(this.rig.bodyGroup.rotation.x, tBodyRotX, animK, dt);
-      this.rig.bodyGroup.rotation.y = damp(this.rig.bodyGroup.rotation.y, tBodyRotY, animK, dt);
-      this.rig.bodyGroup.rotation.z = damp(this.rig.bodyGroup.rotation.z, tBodyRotZ, animK, dt);
+      // Drive skeletal GLB AnimationMixer (Idle, Walk, Run, TurnLeft, TurnRight, Jump, Block, Combat!)
+      if (this.glbModel) {
+        const gm = this.glbModel;
+        gm.root.position.y = damp(gm.root.position.y, 0, 16, dt);
+        gm.root.position.z = damp(gm.root.position.z, 0, 16, dt);
+        gm.root.rotation.z = damp(gm.root.rotation.z, this.turnLean, 10, dt);
 
-      this.rig.spinePivot.rotation.x = damp(this.rig.spinePivot.rotation.x, tSpineX, animK, dt);
-      this.rig.spinePivot.rotation.y = damp(this.rig.spinePivot.rotation.y, tSpineY, animK, dt);
-      this.rig.spinePivot.rotation.z = damp(this.rig.spinePivot.rotation.z, tSpineZ, animK, dt);
+        gm.dandaProp.visible = this.dandaEquipped;
+        gm.caneProp.visible = stageCfg.hasCane && !this.dandaEquipped;
+        gm.shadowBlob.visible = true;
+        const shScale = Math.max(0.55, 1.0 - this.y * 0.22);
+        gm.shadowBlob.position.y = -this.y + 0.018;
+        gm.shadowBlob.scale.set(shScale, shScale, 1);
+        (gm.shadowBlob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.2, 0.72 - this.y * 0.2);
 
-      this.rig.neckPivot.rotation.x = damp(this.rig.neckPivot.rotation.x, tNeckX, 10, dt);
-      this.rig.neckPivot.rotation.y = damp(this.rig.neckPivot.rotation.y, tNeckY, 10, dt);
+        if (this.attackTimer > 0) {
+          // One-shot attack already triggered in startAttack()
+        } else if (!this.onGround) {
+          if (gm.activeAnim !== 'Jump') gm.playAnim('Jump', 0.1, 1.0, true);
+        } else if (this.blocking) {
+          gm.playAnim('Block', 0.12, 1.0);
+        } else if (this.smoothSpeed > 5.8 * meta.speedMult) {
+          const ts = THREE.MathUtils.clamp(this.smoothSpeed / (8.3 * meta.speedMult), 0.85, 1.32);
+          gm.playAnim('Run', 0.16, ts);
+        } else if (this.smoothSpeed > 0.45) {
+          const ts = THREE.MathUtils.clamp(this.smoothSpeed / (5.1 * meta.speedMult), 0.65, 1.45);
+          gm.playAnim('Walk', 0.18, ts);
+        } else if (Math.abs(yawDelta) > 0.22) {
+          gm.playAnim(yawDelta > 0 ? 'TurnLeft' : 'TurnRight', 0.15, 1.15);
+        } else {
+          gm.playAnim('Idle', 0.22, 1.0);
+        }
+        gm.mixer.update(dt);
+        gm.setTalkingPulse(this.talking, elapsed);
+      } else {
+        // Fallback procedural rig animation while GLB loads or if unavailable
+        this.rig.shadowBlob.visible = true;
+        const shScale = Math.max(0.55, 1.0 - this.y * 0.22);
+        this.rig.shadowBlob.position.y = -this.y / (this.rig.root.scale.y || 1) + 0.018;
+        this.rig.shadowBlob.scale.set(shScale, shScale, 1);
 
-      this.rig.legLPivot.rotation.x = damp(this.rig.legLPivot.rotation.x, legLX, animK, dt);
-      this.rig.legRPivot.rotation.x = damp(this.rig.legRPivot.rotation.x, legRX, animK, dt);
-      this.rig.kneeLPivot.rotation.x = damp(this.rig.kneeLPivot.rotation.x, kneeLX, animK, dt);
-      this.rig.kneeRPivot.rotation.x = damp(this.rig.kneeRPivot.rotation.x, kneeRX, animK, dt);
-      this.rig.ankleLPivot.rotation.x = damp(this.rig.ankleLPivot.rotation.x, ankleLX, animK, dt);
-      this.rig.ankleRPivot.rotation.x = damp(this.rig.ankleRPivot.rotation.x, ankleRX, animK, dt);
+        const moveTarget = this.smoothSpeed > 0.35 && this.onGround ? Math.min(1, this.smoothSpeed / 4.2) : 0;
+        const runTarget = isRunningNow && this.onGround ? 1 : 0;
+        this.moveBlend = damp(this.moveBlend, moveTarget, 10, dt);
+        this.runBlend = damp(this.runBlend, runTarget, 8, dt);
+        this.airBlend = damp(this.airBlend, this.onGround ? 0 : 1, 14, dt);
+        this.blockBlend = damp(this.blockBlend, this.blocking ? 1 : 0, 14, dt);
 
-      this.rig.armLPivot.rotation.x = damp(this.rig.armLPivot.rotation.x, armLX, animK, dt);
-      this.rig.armRPivot.rotation.x = damp(this.rig.armRPivot.rotation.x, armRX, animK, dt);
-      this.rig.armLPivot.rotation.z = damp(this.rig.armLPivot.rotation.z, armLZ, animK, dt);
-      this.rig.armRPivot.rotation.z = damp(this.rig.armRPivot.rotation.z, armRZ, animK, dt);
-      this.rig.elbowLPivot.rotation.x = damp(this.rig.elbowLPivot.rotation.x, elbowLX, animK, dt);
-      this.rig.elbowRPivot.rotation.x = damp(this.rig.elbowRPivot.rotation.x, elbowRX, animK, dt);
-      this.rig.wristLPivot.rotation.x = damp(this.rig.wristLPivot.rotation.x, wristLX, animK, dt);
-      this.rig.wristRPivot.rotation.x = damp(this.rig.wristRPivot.rotation.x, wristRX, animK, dt);
+        const sinP = Math.sin(this.animPhase);
+        const cosP = Math.cos(this.animPhase);
+        const ampLeg = (0.56 + this.runBlend * 0.34) * this.moveBlend;
+        const hunch = stage === 'budhapa' ? 0.13 : 0;
+        const landDip = Math.sin(this.landSquash * Math.PI) * 0.11;
+        this.rig.bodyGroup.position.x = cosP * 0.014 * this.moveBlend;
+        this.rig.bodyGroup.position.y = 0.90 + Math.abs(sinP) * (0.045 + this.runBlend * 0.045) * this.moveBlend - landDip;
+        this.rig.bodyGroup.position.z = 0;
+        this.rig.bodyGroup.rotation.set((0.05 + this.runBlend * 0.11) * this.moveBlend + hunch, sinP * 0.06 * this.moveBlend, this.turnLean);
+        this.rig.legLPivot.rotation.x = sinP * ampLeg;
+        this.rig.legRPivot.rotation.x = -sinP * ampLeg;
+        this.rig.kneeLPivot.rotation.x = Math.max(0, sinP) * 0.68 * this.moveBlend + landDip * 2.2;
+        this.rig.kneeRPivot.rotation.x = Math.max(0, -sinP) * 0.68 * this.moveBlend + landDip * 2.2;
+        this.rig.armLPivot.rotation.x = -sinP * 0.56 * this.moveBlend;
+        this.rig.armRPivot.rotation.x = this.dandaEquipped ? -0.52 : sinP * 0.56 * this.moveBlend;
+        this.rig.dandaMesh.visible = this.dandaEquipped;
+        this.rig.caneMesh.visible = stageCfg.hasCane && !this.dandaEquipped;
+        animateBlink(this.rig, elapsed, 0.5);
+        animateMouthTalk(this.rig, this.talking, elapsed);
+      }
     }
-
-    animateBlink(this.rig, elapsed, 0.5);
-    animateMouthTalk(this.rig, this.talking, elapsed);
 
     this.group.position.set(this.x, this.y, this.z);
     this.group.rotation.y = this.yaw;
@@ -711,12 +807,13 @@ export class PlayerController {
     }
 
     // SMOOTH THIRD-PERSON SHOULDER CAMERA (no high angle, NO zoom, wall + tree collision!)
-    const useDist = inInterior ? 3.8 : this.activeVehicle ? 5.8 : this.camDist;
-    const usePitch = inInterior ? 0.18 : THREE.MathUtils.clamp(this.camPitch, -0.05, 0.34);
+    const tb = this.templateBounds;
+    const baseY = tb ? tb.originY : 0;
+    const useDist = tb ? 3.2 : inInterior ? 3.8 : this.activeVehicle ? 5.8 : this.camDist;
+    const usePitch = inInterior || tb ? 0.16 : THREE.MathUtils.clamp(this.camPitch, -0.05, 0.34);
 
-    // Subtle look-ahead along heading so player sees ahead comfortably
-    const lookAhead = this.activeVehicle ? Math.min(1.1, speedNorm * 1.1) : this.isMoving ? 0.32 : 0;
-    const targetY = this.activeVehicle ? 1.55 : this.y * 0.55 + 1.44;
+    const lookAhead = this.activeVehicle ? Math.min(1.1, speedNorm * 1.1) : this.smoothSpeed > 0.5 ? 0.32 : 0;
+    const targetY = this.activeVehicle ? 1.55 : baseY + (this.y - baseY) * 0.55 + (stage === 'bachpan' ? 1.15 : 1.44);
     const desiredLookX = this.x + Math.sin(this.yaw) * lookAhead;
     const desiredLookZ = this.z + Math.cos(this.yaw) * lookAhead;
 
@@ -730,49 +827,53 @@ export class PlayerController {
       this.camLookTarget.z = damp(this.camLookTarget.z, desiredLookZ, 12, dt);
     }
 
-    // Collision guard against buildings/walls AND large tree trunks/poles
     let hitDist = useDist;
     const dirCamX = Math.sin(this.camYaw) * Math.cos(usePitch);
     const dirCamZ = Math.cos(this.camYaw) * Math.cos(usePitch);
-    for (let step = 0.7; step <= useDist; step += 0.45) {
-      const tx = this.camLookTarget.x + dirCamX * step;
-      const tz = this.camLookTarget.z + dirCamZ * step;
-      let hit = false;
-      for (let bi = 0; bi < world.collidersBox.length; bi++) {
-        const b = world.collidersBox[bi];
-        if (b.height < 1.8 || (b.kind === 'door' && doorOpen)) continue;
-        if (tx > b.minX - 0.22 && tx < b.maxX + 0.22 && tz > b.minZ - 0.22 && tz < b.maxZ + 0.22) {
-          hit = true;
-          break;
-        }
-      }
-      if (!hit) {
-        for (let ci = 0; ci < world.collidersCircle.length; ci++) {
-          const c = world.collidersCircle[ci];
-          if (c.r < 0.35) continue; // Ignore skinny poles for smoother camera
-          const dx = tx - c.x;
-          const dz = tz - c.z;
-          const rr = c.r + 0.28;
-          if (dx * dx + dz * dz < rr * rr) {
+    if (!tb) {
+      for (let step = 0.7; step <= useDist; step += 0.45) {
+        const tx = this.camLookTarget.x + dirCamX * step;
+        const tz = this.camLookTarget.z + dirCamZ * step;
+        let hit = false;
+        for (let bi = 0; bi < world.collidersBox.length; bi++) {
+          const b = world.collidersBox[bi];
+          if (b.height < 1.8 || (b.kind === 'door' && doorOpen)) continue;
+          if (tx > b.minX - 0.22 && tx < b.maxX + 0.22 && tz > b.minZ - 0.22 && tz < b.maxZ + 0.22) {
             hit = true;
             break;
           }
         }
-      }
-      if (hit) {
-        hitDist = Math.max(1.75, step - 0.45);
-        break;
+        if (!hit) {
+          for (let ci = 0; ci < world.collidersCircle.length; ci++) {
+            const c = world.collidersCircle[ci];
+            if (c.r < 0.35) continue;
+            const dx = tx - c.x;
+            const dz = tz - c.z;
+            const rr = c.r + 0.28;
+            if (dx * dx + dz * dz < rr * rr) {
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (hit) {
+          hitDist = Math.max(1.75, step - 0.45);
+          break;
+        }
       }
     }
-    // Pull in quickly on collision, ease back out smoothly
     const distRate = hitDist < this.camSafeDist ? 18 : 6;
     this.camSafeDist = damp(this.camSafeDist, hitDist, distRate, dt);
 
     const shakeX = (Math.random() - 0.5) * this.camShake * 0.45;
     const shakeY = (Math.random() - 0.5) * this.camShake * 0.35;
-    const camX = this.camLookTarget.x + dirCamX * this.camSafeDist + shakeX;
-    const camY = Math.max(1.18, Math.min(3.0, this.camLookTarget.y + Math.sin(usePitch) * this.camSafeDist + 0.35)) + shakeY;
-    const camZ = this.camLookTarget.z + dirCamZ * this.camSafeDist;
+    let camX = this.camLookTarget.x + dirCamX * this.camSafeDist + shakeX;
+    const camY = baseY + Math.max(1.18, Math.min(tb ? 2.65 : 3.0, this.camLookTarget.y - baseY + Math.sin(usePitch) * this.camSafeDist + 0.35)) + shakeY;
+    let camZ = this.camLookTarget.z + dirCamZ * this.camSafeDist;
+    if (tb) {
+      camX = THREE.MathUtils.clamp(camX, -tb.halfW + 0.35, tb.halfW - 0.35);
+      camZ = THREE.MathUtils.clamp(camZ, -tb.halfD + 0.35, tb.halfD - 0.35);
+    }
 
     this.camTargetPos.set(camX, camY, camZ);
     camera.position.x = damp(camera.position.x, this.camTargetPos.x, 12, dt);
@@ -782,11 +883,17 @@ export class PlayerController {
   }
 
   private resolveCollisions(nx: number, nz: number, world: WorldData, doorOpen: boolean, rad: number): { x: number; z: number } {
+    if (this.templateBounds) {
+      return {
+        x: THREE.MathUtils.clamp(nx, -this.templateBounds.halfW + 0.65, this.templateBounds.halfW - 0.65),
+        z: THREE.MathUtils.clamp(nz, -this.templateBounds.halfD + 0.65, this.templateBounds.halfD - 0.65),
+      };
+    }
     let x = Math.max(-WORLD_HALF + 8, Math.min(WORLD_HALF - 8, nx));
     let z = Math.max(-WORLD_HALF + 8, Math.min(WORLD_HALF - 8, nz));
 
     for (const b of world.collidersBox) {
-      if (b.kind === 'door' && doorOpen) continue; // Walk right through open door
+      if (b.kind === 'door' && doorOpen) continue;
       const closestX = Math.max(b.minX, Math.min(x, b.maxX));
       const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
       const dx = x - closestX;

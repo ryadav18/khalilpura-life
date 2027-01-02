@@ -1,6 +1,20 @@
-import { CHAI_MENU, CROP_META, KIRANA_ITEMS, LIFE_STAGE_META, POKHAR_CENTER, WEATHER_META, WORLD_HALF } from '../game/constants';
+import {
+  CHAI_MENU,
+  CROP_META,
+  HAIR_COLORS,
+  KIRANA_ITEMS,
+  LIFE_STAGE_META,
+  POKHAR_CENTER,
+  SELL_PRICES,
+  VEHICLE_PAINTS,
+  VEHICLE_UPGRADE_COSTS,
+  WARDROBE_OUTFITS,
+  WEATHER_META,
+  WORLD_HALF,
+} from '../game/constants';
 import type { GameEngine } from '../game/gameEngine';
 import { STORY_MISSIONS } from '../game/missions';
+import { VILLAGE_EVENT_CATALOG } from '../game/villageEvents';
 import {
   BUTTON_LABELS,
   COLOR_PRESETS,
@@ -9,12 +23,15 @@ import {
   type ButtonLayoutItem,
   type ColorMode,
   type CustomizableBtnId,
+  type EffectsQuality,
   type FpsMode,
   type GameSettings,
   type GraphicsMode,
   type HeadlightMode,
+  type SeasonSetting,
+  type ShadowQuality,
 } from '../game/settings';
-import type { CropType, HudSnapshot, WeatherType } from '../game/types';
+import type { CropType, HudSnapshot, VehicleUpgrades, VillageEventId, WeatherType } from '../game/types';
 import { ICONS } from './icons';
 
 export class VillageHUD {
@@ -25,7 +42,9 @@ export class VillageHUD {
   private lastSnap: HudSnapshot | null = null;
   private lastModalKey = '';
   private titleName = 'Raju Yadav';
-  private settingsTab: 'graphics' | 'fps' | 'driving' | 'controls' = 'graphics';
+  private settingsTab: 'graphics' | 'fps' | 'audio' | 'driving' | 'controls' = 'graphics';
+  private kiranaTab: 'buy' | 'sell' | 'ledger' = 'buy';
+  private missionTab: 'story' | 'daily' | 'history' = 'story';
 
   // TRUE independent multi-touch state (joystick + camera look + driving pedals work simultaneously!)
   private joyTouchId: number | null = null;
@@ -53,6 +72,7 @@ export class VillageHUD {
   // Typewriter voice dialogue state
   private lastDlgSeq = -1;
   private dlgTimer = 0;
+  private lastAnimalKey = '';
 
   constructor(root: HTMLElement, engine: GameEngine) {
     this.root = root;
@@ -67,7 +87,7 @@ export class VillageHUD {
         <div class="title-bg" style="background-image:url('./splash.jpg')"></div>
         <div class="title-scrim"></div>
         <div class="title-card">
-          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v5.0.0</div>
+          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v6.0.0</div>
           <h1>Khalilpura: <span>Zindagi</span></h1>
           <p class="title-sub">
             Realistic Bihar Village Simulator — <b>Sculpted Character & Smooth Gait</b>, <b>640m Wide Village with LOD</b>, <b>Multi-Layer Sky & Golden Lighting</b>, <b>Branching Trees & Ambience</b>, <b>Up to 120 FPS</b> & <b>Custom Controls!</b>
@@ -199,6 +219,20 @@ export class VillageHUD {
           <div class="dlg-foot">Dosti: <b id="dlg-friend">25%</b> • <span id="dlg-speak-ind">Bol rahe hain...</span></div>
         </div>
 
+        <!-- Phase 4 Contextual Village Animal Care Card -->
+        <div id="animal-card" class="animal-card" style="display:none">
+          <div class="ani-head">
+            <strong id="ani-name">Gauri</strong>
+            <span id="ani-meta">Desi Gaay • Char raha hai</span>
+          </div>
+          <div class="ani-meters">
+            <div class="ani-meter"><span>Chara</span><div class="ani-track"><div class="ani-fill" id="ani-hunger" style="background:#84cc16;width:80%"></div></div></div>
+            <div class="ani-meter"><span>Paani</span><div class="ani-track"><div class="ani-fill" id="ani-thirst" style="background:#38bdf8;width:75%"></div></div></div>
+            <div class="ani-meter"><span>Khushi</span><div class="ani-track"><div class="ani-fill" id="ani-happy" style="background:#facc15;width:85%"></div></div></div>
+          </div>
+          <div class="ani-actions" id="ani-actions"></div>
+        </div>
+
         <!-- Bottom Left: Multi-touch Virtual Joystick (draggable!) -->
         <div id="joy-zone" class="joy-zone cust-btn" data-ctrl="joy">
           <div class="joy-base" id="joy-base">
@@ -236,6 +270,7 @@ export class VillageHUD {
             <div class="drv-top-utils">
               <button id="btn-drv-light" class="drv-util" title="Headlight Mode (L)">${ICONS.lamp}<span id="lbl-drv-light">AUTO</span></button>
               <button id="btn-drv-horn" class="drv-util" title="Horn (B)">${ICONS.bell}<span>Horn</span></button>
+              <button id="btn-drv-garage" class="drv-util" title="Garage & Fuel (G)">${ICONS.bike}<span>Garage</span></button>
               <button id="btn-drv-exit" class="drv-util exit" title="Exit Vehicle (F)">${ICONS.close}<span>Exit</span></button>
             </div>
             <div class="drv-boost-row">
@@ -397,6 +432,9 @@ export class VillageHUD {
     });
     this.root.querySelector('#btn-drv-horn')!.addEventListener('click', () => {
       if (!this.editingLayout) this.engine.ringBell();
+    });
+    this.root.querySelector('#btn-drv-garage')?.addEventListener('click', () => {
+      if (!this.editingLayout) this.engine.setShopMode('garage');
     });
     this.root.querySelector('#btn-drv-exit')!.addEventListener('click', () => {
       if (!this.editingLayout) {
@@ -688,6 +726,7 @@ export class VillageHUD {
       else if (e.code === 'KeyL' && this.lastSnap?.activeVehicle) this.engine.cycleHeadlightMode();
       else if (e.code === 'KeyH') this.engine.quickHeal();
       else if (e.code === 'KeyM') this.engine.setShopMode(this.lastSnap?.shopMode === 'map' ? null : 'map');
+      else if (e.code === 'KeyG') this.engine.setShopMode(this.lastSnap?.shopMode === 'garage' ? null : 'garage');
     });
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
@@ -752,13 +791,24 @@ export class VillageHUD {
     (this.root.querySelector('#hud-clock') as HTMLElement).textContent = `Day ${snap.day} • ${snap.timeFormatted} • ${snap.timePhase}`;
     (this.root.querySelector('#hud-weather-tag') as HTMLElement).textContent = snap.weatherLabel;
 
-    // Vehicle Speedo & Speed-Lines FX
+    // Vehicle Speedo, Gear, Fuel, Condition & Speed-Lines FX
     const spEl = this.root.querySelector('#hud-speedo') as HTMLElement;
     const speedLines = this.root.querySelector('#speed-lines') as HTMLElement;
     if (snap.activeVehicle) {
+      const av = snap.activeVehicle;
+      const fuelPct = Math.round((av.fuel / Math.max(1, av.maxFuel)) * 100);
+      const condPct = Math.round(av.condition);
+      const fuelCol = fuelPct <= 18 ? '#f87171' : fuelPct <= 40 ? '#facc15' : '#4ade80';
+      const condCol = condPct <= 35 ? '#f87171' : condPct <= 65 ? '#facc15' : '#38bdf8';
       spEl.style.display = 'block';
-      spEl.textContent = `${snap.activeVehicle.name} (${snap.activeVehicle.plate}) • ${snap.activeVehicle.speedKmh} km/h${snap.boosting ? ' ⚡' : ''}`;
-      speedLines.style.opacity = snap.boosting ? '0.68' : snap.activeVehicle.speedKmh > 65 ? '0.28' : '0';
+      spEl.innerHTML = `<span class="speedo-bar">
+        <span class="speedo-gear ${av.reversing ? 'rev' : ''}">${av.gear}</span>
+        <b>${av.speedKmh} km/h</b>${snap.boosting ? ' ⚡' : ''}
+        <span>${av.name}</span>
+        ${av.usesFuel ? `<span class="speedo-mini">⛽<span class="speedo-track"><i style="width:${fuelPct}%;background:${fuelCol}"></i></span>${fuelPct}%</span>` : ''}
+        <span class="speedo-mini">🔧<span class="speedo-track"><i style="width:${condPct}%;background:${condCol}"></i></span>${condPct}%</span>
+      </span>`;
+      speedLines.style.opacity = snap.boosting ? '0.68' : av.speedKmh > 65 ? '0.28' : '0';
     } else {
       spEl.style.display = 'none';
       speedLines.style.opacity = '0';
@@ -916,7 +966,7 @@ export class VillageHUD {
       actBtn.classList.add('ready');
       actIcon.innerHTML = ICONS.talk;
       actLabel.textContent = `Baat: ${snap.nearbyNpc.name.split(' ')[0]}`;
-      actSub.textContent = 'Voice chat';
+      actSub.textContent = `${snap.nearbyNpc.role.toUpperCase()} • Namaste`;
     } else {
       actBtn.classList.remove('ready');
       actIcon.innerHTML = ICONS.talk;
@@ -924,10 +974,53 @@ export class VillageHUD {
       actSub.textContent = 'Pass jao';
     }
 
+    // Phase 4 Contextual Village Animal Care Card
+    const aniCard = this.root.querySelector('#animal-card') as HTMLElement;
+    const ani = snap.nearbyAnimal;
+    if (ani && !snap.activeDialogue && !snap.shopMode && !snap.paused && snap.started) {
+      aniCard.style.display = 'block';
+      (this.root.querySelector('#ani-name') as HTMLElement).textContent = ani.name;
+      (this.root.querySelector('#ani-meta') as HTMLElement).textContent = `${ani.hindiSpecies} • ${ani.stateLabel}`;
+      (this.root.querySelector('#ani-hunger') as HTMLElement).style.width = `${ani.hunger}%`;
+      (this.root.querySelector('#ani-thirst') as HTMLElement).style.width = `${ani.thirst}%`;
+      (this.root.querySelector('#ani-happy') as HTMLElement).style.width = `${ani.happiness}%`;
+      const aKey = `${ani.id}_${ani.canMilk ? 1 : 0}_${ani.eggsAvailable}_${ani.actions.join(',')}`;
+      if (aKey !== this.lastAnimalKey) {
+        this.lastAnimalKey = aKey;
+        const wrap = this.root.querySelector('#ani-actions') as HTMLElement;
+        wrap.innerHTML = '';
+        const isBird = ani.species === 'chicken' || ani.species === 'rooster';
+        for (const ac of ani.actions) {
+          const b = document.createElement('button');
+          b.className = 'ani-btn';
+          if (ac === 'feed') b.textContent = isBird ? 'Daana Do' : 'Chara Do';
+          else if (ac === 'water') b.textContent = 'Paani Do';
+          else if (ac === 'pet') b.textContent = 'Pyar Karo';
+          else if (ac === 'milk') {
+            b.textContent = ani.canMilk ? 'Doodh Doho' : 'Doodh (Wait)';
+            if (ani.canMilk) b.classList.add('ready');
+          } else if (ac === 'egg') {
+            b.textContent = ani.eggsAvailable > 0 ? `Ande (${ani.eggsAvailable})` : 'Anda (0)';
+            if (ani.eggsAvailable > 0) b.classList.add('ready');
+          }
+          b.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            this.engine.interactAnimal(ani.id, ac);
+          });
+          wrap.appendChild(b);
+        }
+      }
+    } else {
+      aniCard.style.display = 'none';
+      this.lastAnimalKey = '';
+    }
+
     if (this.minimapCanvas) this.drawMap(this.minimapCanvas, snap, 128, false);
 
-    const sKey = `${snap.settings.graphicsMode}_${snap.settings.fpsMode}_${snap.settings.colorMode}_${snap.settings.driveMode}_${snap.settings.steerSensitivity}_${snap.settings.cameraSensitivity}_${snap.settings.headlightMode}_${this.settingsTab}`;
-    const modalKey = `${snap.paused}_${snap.shopMode}_${snap.rupees}_${snap.dukanStock}_${snap.dukanOpen}_${snap.married}_${snap.childrenCount}_${snap.houseLevel}_${snap.weather}_${snap.timeSpeed}_${snap.autoWeather}_${snap.timePhase}_${snap.missionsDone}_${snap.level}_${sKey}`;
+    const p5Key = `${this.kiranaTab}_${this.missionTab}_${snap.inTemplateInterior ? 1 : 0}_${snap.karma}_${Math.round(snap.stats.happiness)}_${snap.outfit?.outfitId ?? ''}_${snap.outfit?.hairId ?? ''}_${snap.activeEvent?.id ?? ''}_${snap.inventory.dhaan}_${snap.inventory.gehun}_${snap.inventory.sarson}_${snap.inventory.makka}_${snap.inventory.milk}_${snap.inventory.eggs ?? 0}_${snap.inventory.litti}_${snap.inventory.sattu}_${snap.transactions?.length ?? 0}_${snap.dailyMissions?.map((d) => `${d.progress}${d.completed ? 1 : 0}`).join('') ?? ''}`;
+    const vKey = `${snap.activeVehicle?.id ?? ''}_${snap.garageVehicles?.map((v) => `${v.owned ? 1 : 0}:${v.color}:${v.fuel}:${v.condition}:${v.upgrades.engine}${v.upgrades.brakes}${v.upgrades.tank}${v.upgrades.body}`).join('|') ?? ''}`;
+    const sKey = `${snap.settings.graphicsMode}_${snap.settings.fpsMode}_${snap.settings.colorMode}_${snap.settings.shadowQuality ?? ''}_${snap.settings.effectsQuality ?? ''}_${snap.settings.season ?? ''}_${Math.round((snap.settings.musicVolume ?? 0.35) * 100)}_${Math.round((snap.settings.ambienceVolume ?? 0.75) * 100)}_${Math.round((snap.settings.sfxVolume ?? 0.85) * 100)}_${snap.muted ? 1 : 0}_${snap.settings.driveMode}_${snap.settings.steerSensitivity}_${snap.settings.cameraSensitivity}_${snap.settings.headlightMode}_${this.settingsTab}`;
+    const modalKey = `${snap.paused}_${snap.shopMode}_${snap.rupees}_${snap.dukanStock}_${snap.dukanOpen}_${snap.married}_${snap.childrenCount}_${snap.houseLevel}_${snap.weather}_${snap.timeSpeed}_${snap.autoWeather}_${snap.timePhase}_${snap.missionsDone}_${snap.level}_${sKey}_${p5Key}_${vKey}`;
     if (modalKey !== this.lastModalKey) {
       this.lastModalKey = modalKey;
       this.renderModal(snap);
@@ -969,17 +1062,42 @@ export class VillageHUD {
     if (snap.paused) {
       backdrop.style.display = 'flex';
       card.innerHTML = `
-        <div class="modal-head"><h2>Khalilpura v5.0.0 — Paused</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="modal-head"><h2>Khalilpura: Zindagi — Paused</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
         <div class="modal-list">
           <button class="btn-primary" id="p-resume">Wapas Khele (Resume)</button>
+          ${snap.inTemplateInterior ? `<button class="btn-secondary" id="p-exit-room">Bahar Niklo (${snap.interiorTitle ?? 'Room'})</button>` : ''}
+          <button class="btn-secondary" id="p-garage">Vehicles & Garage (${snap.garageVehicles?.length ?? 6} • Fuel/Paint)</button>
+          <button class="btn-secondary" id="p-bag">Bag & Hisab (Inventory • ₹${snap.rupees})</button>
+          <button class="btn-secondary" id="p-wardrobe">Kapde & Baal (Wardrobe)</button>
+          <button class="btn-secondary" id="p-events">Gaon Ke Utsav (Events)</button>
+          <button class="btn-secondary" id="p-missions">Missions: Story (${snap.missionsDone}/${snap.totalMissions}) & Daily</button>
           <button class="btn-secondary" id="p-settings">Graphics, FPS & Custom Buttons</button>
-          <button class="btn-secondary" id="p-missions">Story Chapters (${snap.missionsDone}/${snap.totalMissions})</button>
           <button class="btn-secondary" id="p-save-new">Nayi Zindagi Start</button>
         </div>
-        <p class="hint-text">On-Foot: Joystick + Camera Drag • Danda(K) / Mukka(J) / Laat(U) / Jump-Slam(Space+Attack) / Bachao(Q)<br/>Driving: Left/Right + Gas/Brake + Nitro Boost(Shift) + Light(L) + Horn(B)!</p>
+        <p class="hint-text">On-Foot: Joystick + Camera Drag • Danda(K) / Mukka(J) / Laat(U) / Jump-Slam(Space+Attack) / Bachao(Q)<br/>Driving: Left/Right + Gas/Brake/Reverse + Boost(Shift) + Light(L) + Horn(B) + Garage(G)!</p>
       `;
       card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setPaused(false));
       card.querySelector('#p-resume')!.addEventListener('click', () => this.engine.setPaused(false));
+      card.querySelector('#p-exit-room')?.addEventListener('click', () => {
+        this.engine.setPaused(false);
+        this.engine.exitTemplateInterior();
+      });
+      card.querySelector('#p-garage')!.addEventListener('click', () => {
+        this.engine.setPaused(false);
+        this.engine.setShopMode('garage');
+      });
+      card.querySelector('#p-bag')!.addEventListener('click', () => {
+        this.engine.setPaused(false);
+        this.engine.setShopMode('inventory');
+      });
+      card.querySelector('#p-wardrobe')!.addEventListener('click', () => {
+        this.engine.setPaused(false);
+        this.engine.setShopMode('wardrobe');
+      });
+      card.querySelector('#p-events')!.addEventListener('click', () => {
+        this.engine.setPaused(false);
+        this.engine.setShopMode('events');
+      });
       card.querySelector('#p-settings')!.addEventListener('click', () => {
         this.engine.setPaused(false);
         this.engine.setShopMode('settings');
@@ -1006,9 +1124,15 @@ export class VillageHUD {
       const cKeys: ColorMode[] = ['classic', 'colorful', 'realistic', 'soft', 'movie'];
       const hKeys: HeadlightMode[] = ['auto', 'low', 'high', 'off'];
 
+      const sqKeys: ShadowQuality[] = ['off', 'low', 'medium', 'high'];
+      const eqKeys: EffectsQuality[] = ['low', 'medium', 'high'];
+      const musPct = Math.round((s.musicVolume ?? 0.35) * 100);
+      const ambPct = Math.round((s.ambienceVolume ?? 0.75) * 100);
+      const sfxPct = Math.round((s.sfxVolume ?? 0.85) * 100);
+
       const bodyHtml =
         this.settingsTab === 'graphics'
-          ? `<div class="sec-title">Graphics Quality Mode</div>
+          ? `<div class="sec-title">Graphics Quality (Low / Medium / High)</div>
              <div class="set-grid">
                ${gKeys
                  .map(
@@ -1018,7 +1142,15 @@ export class VillageHUD {
                  )
                  .join('')}
              </div>
-             <p class="hint-text">Tip: <b>Smooth</b> saves battery & disables shadows; <b>Ultra Extreme</b> cranks crisp shadows, resolution & exposure!</p>`
+             <div class="sec-title" style="margin-top:10px">Shadow Quality</div>
+             <div class="chip-grid">
+               ${sqKeys.map((k) => `<button class="chip-btn ${(s.shadowQuality ?? 'medium') === k ? 'active' : ''}" data-sq="${k}">${k.toUpperCase()}</button>`).join('')}
+             </div>
+             <div class="sec-title" style="margin-top:10px">Effects Quality (Rain, Dust, Fireflies)</div>
+             <div class="chip-grid">
+               ${eqKeys.map((k) => `<button class="chip-btn ${(s.effectsQuality ?? 'high') === k ? 'active' : ''}" data-eq="${k}">${k.toUpperCase()}</button>`).join('')}
+             </div>
+             <button class="btn-secondary" style="width:100%;margin-top:10px" id="btn-auto-gfx">Auto-Detect Best for This Device</button>`
           : this.settingsTab === 'fps'
             ? `<div class="sec-title">Frame Rate (FPS Cap)</div>
                <div class="chip-grid">
@@ -1036,33 +1168,42 @@ export class VillageHUD {
                    )
                    .join('')}
                </div>`
-            : this.settingsTab === 'driving'
-              ? `<div class="sec-title">Steering Style</div>
-                 <div class="chip-grid">
-                   <button class="chip-btn ${s.driveMode === 'buttons' ? 'active' : ''}" data-dm="buttons">Left/Right + Gas/Brake</button>
-                   <button class="chip-btn ${s.driveMode === 'joystick' ? 'active' : ''}" data-dm="joystick">Virtual Joystick</button>
-                 </div>
-                 <div class="sec-title" style="margin-top:12px">Steering Sensitivity: <b>${s.steerSensitivity.toFixed(1)}x</b></div>
-                 <input id="rng-sens" class="wide-range" type="range" min="0.6" max="1.6" step="0.1" value="${s.steerSensitivity}" />
-                 <div class="sec-title" style="margin-top:12px">Vehicle Headlight Mode</div>
-                 <div class="chip-grid">
-                   ${hKeys.map((k) => `<button class="chip-btn ${s.headlightMode === k ? 'active' : ''}" data-hl="${k}">${k.toUpperCase()}</button>`).join('')}
-                 </div>`
-              : `<div class="sec-title">Camera Sensitivity: <b>${(s.cameraSensitivity ?? 1.0).toFixed(1)}x</b></div>
-                 <input id="rng-cam-sens" class="wide-range" type="range" min="0.5" max="1.8" step="0.1" value="${s.cameraSensitivity ?? 1.0}" />
-                 <div class="sec-title" style="margin-top:14px">Custom HUD Layout Editor</div>
-                 <div class="modal-list">
-                   <button class="btn-primary" id="btn-open-cust">Customize Buttons (Drag, Resize & Save)</button>
-                   <button class="btn-secondary" id="btn-reset-cust">Reset Default Button Positions</button>
-                 </div>
-                 <div class="sec-title" style="margin-top:14px">Live Action Event</div>
-                 <button class="btn-secondary" style="width:100%" id="btn-test-rescue">Gaon Ki Madad (Trigger Distress Event)</button>`;
+            : this.settingsTab === 'audio'
+              ? `<div class="sec-title">Bansuri Music Volume: <b>${musPct}%</b></div>
+                 <input id="rng-vol-music" class="wide-range" type="range" min="0" max="100" step="5" value="${musPct}" />
+                 <div class="sec-title" style="margin-top:12px">Village Ambience (Birds, Bazar, Pokhar, Mandir, Masjid): <b>${ambPct}%</b></div>
+                 <input id="rng-vol-amb" class="wide-range" type="range" min="0" max="100" step="5" value="${ambPct}" />
+                 <div class="sec-title" style="margin-top:12px">SFX (Footsteps, Animals, Horn, Vehicles, Chimes): <b>${sfxPct}%</b></div>
+                 <input id="rng-vol-sfx" class="wide-range" type="range" min="0" max="100" step="5" value="${sfxPct}" />
+                 <button class="btn-secondary" style="width:100%;margin-top:14px" id="btn-mute-all">${snap.muted ? 'Unmute All Sound' : 'Mute All Sound'}</button>`
+              : this.settingsTab === 'driving'
+                ? `<div class="sec-title">Steering Style</div>
+                   <div class="chip-grid">
+                     <button class="chip-btn ${s.driveMode === 'buttons' ? 'active' : ''}" data-dm="buttons">Left/Right + Gas/Brake</button>
+                     <button class="chip-btn ${s.driveMode === 'joystick' ? 'active' : ''}" data-dm="joystick">Virtual Joystick</button>
+                   </div>
+                   <div class="sec-title" style="margin-top:12px">Steering Sensitivity: <b>${s.steerSensitivity.toFixed(1)}x</b></div>
+                   <input id="rng-sens" class="wide-range" type="range" min="0.6" max="1.6" step="0.1" value="${s.steerSensitivity}" />
+                   <div class="sec-title" style="margin-top:12px">Vehicle Headlight Mode</div>
+                   <div class="chip-grid">
+                     ${hKeys.map((k) => `<button class="chip-btn ${s.headlightMode === k ? 'active' : ''}" data-hl="${k}">${k.toUpperCase()}</button>`).join('')}
+                   </div>`
+                : `<div class="sec-title">Camera Sensitivity: <b>${(s.cameraSensitivity ?? 1.0).toFixed(1)}x</b></div>
+                   <input id="rng-cam-sens" class="wide-range" type="range" min="0.5" max="1.8" step="0.1" value="${s.cameraSensitivity ?? 1.0}" />
+                   <div class="sec-title" style="margin-top:14px">Custom HUD Layout Editor</div>
+                   <div class="modal-list">
+                     <button class="btn-primary" id="btn-open-cust">Customize Buttons (Drag, Resize & Save)</button>
+                     <button class="btn-secondary" id="btn-reset-cust">Reset Default Button Positions</button>
+                   </div>
+                   <div class="sec-title" style="margin-top:14px">Live Action Event</div>
+                   <button class="btn-secondary" style="width:100%" id="btn-test-rescue">Gaon Ki Madad (Trigger Distress Event)</button>`;
 
       card.innerHTML = `
-        <div class="modal-head"><h2>Settings • v5.0.0</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="modal-head"><h2>Settings • Khalilpura: Zindagi</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
         <div class="tab-bar">
           <button class="${this.settingsTab === 'graphics' ? 'active' : ''}" data-stab="graphics">Graphics</button>
-          <button class="${this.settingsTab === 'fps' ? 'active' : ''}" data-stab="fps">FPS & Color</button>
+          <button class="${this.settingsTab === 'fps' ? 'active' : ''}" data-stab="fps">FPS/Color</button>
+          <button class="${this.settingsTab === 'audio' ? 'active' : ''}" data-stab="audio">Audio</button>
           <button class="${this.settingsTab === 'driving' ? 'active' : ''}" data-stab="driving">Driving</button>
           <button class="${this.settingsTab === 'controls' ? 'active' : ''}" data-stab="controls">Controls</button>
         </div>
@@ -1078,12 +1219,29 @@ export class VillageHUD {
       card.querySelectorAll('[data-gfx]').forEach((el) =>
         el.addEventListener('click', () => this.engine.updateSettings({ graphicsMode: el.getAttribute('data-gfx') as GraphicsMode })),
       );
+      card.querySelectorAll('[data-sq]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.updateSettings({ shadowQuality: el.getAttribute('data-sq') as ShadowQuality })),
+      );
+      card.querySelectorAll('[data-eq]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.updateSettings({ effectsQuality: el.getAttribute('data-eq') as EffectsQuality })),
+      );
+      card.querySelector('#btn-auto-gfx')?.addEventListener('click', () => this.engine.applyAutoSettings());
       card.querySelectorAll('[data-fps]').forEach((el) =>
         el.addEventListener('click', () => this.engine.updateSettings({ fpsMode: el.getAttribute('data-fps') as FpsMode })),
       );
       card.querySelectorAll('[data-col]').forEach((el) =>
         el.addEventListener('click', () => this.engine.updateSettings({ colorMode: el.getAttribute('data-col') as ColorMode })),
       );
+      card.querySelector('#rng-vol-music')?.addEventListener('input', (e) => {
+        this.engine.updateSettings({ musicVolume: Number((e.target as HTMLInputElement).value) / 100 });
+      });
+      card.querySelector('#rng-vol-amb')?.addEventListener('input', (e) => {
+        this.engine.updateSettings({ ambienceVolume: Number((e.target as HTMLInputElement).value) / 100 });
+      });
+      card.querySelector('#rng-vol-sfx')?.addEventListener('input', (e) => {
+        this.engine.updateSettings({ sfxVolume: Number((e.target as HTMLInputElement).value) / 100 });
+      });
+      card.querySelector('#btn-mute-all')?.addEventListener('click', () => this.engine.toggleMute());
       card.querySelectorAll('[data-dm]').forEach((el) =>
         el.addEventListener('click', () => this.engine.updateSettings({ driveMode: el.getAttribute('data-dm') as 'buttons' | 'joystick' })),
       );
@@ -1103,24 +1261,53 @@ export class VillageHUD {
         this.engine.setShopMode(null);
       });
     } else if (snap.shopMode === 'missions') {
+      const dmList = snap.dailyMissions ?? [];
+      const hist = snap.missionHistory ?? [];
+      const body =
+        this.missionTab === 'story'
+          ? STORY_MISSIONS.map((m, idx) => {
+              const done = idx < snap.missionsDone;
+              const cur = snap.activeMission?.level === m.level;
+              return `<div class="shop-row ${cur ? 'mission-cur' : done ? 'mission-done' : ''}">
+                <div>
+                  <strong>L${m.level}: ${m.title} ${done ? '✓' : cur ? '(ACTIVE)' : ''}</strong>
+                  <span>${m.story}</span><br/>
+                  <span style="color:var(--gold)">Goal: ${m.objective} • Reward: ₹${m.rewardRs} + ${m.rewardXp} XP</span>
+                </div>
+                <button class="mini-btn go" data-mwp="${idx}">${done ? 'Done' : 'Guide'}</button>
+              </div>`;
+            }).join('')
+          : this.missionTab === 'daily'
+            ? (dmList.length > 0
+                ? dmList.map((d) => `<div class="shop-row ${d.completed ? 'mission-done' : 'mission-cur'}">
+                    <div>
+                      <strong>${d.title} ${d.completed ? '✓' : `(${d.progress}/${d.goal})`}</strong>
+                      <span>${d.hindiDesc}</span><br/>
+                      <span style="color:var(--gold)">Reward: ₹${d.rewardRs} + ${d.rewardXp} XP</span>
+                    </div>
+                    <b class="price-tag">${d.completed ? 'Done' : 'Active'}</b>
+                  </div>`).join('')
+                : `<p class="hint-text">Agla din shuru hone par naye mission milenge.</p>`)
+            : (hist.length > 0
+                ? hist.map((h) => `<div class="shop-row"><div><strong>✓ ${h}</strong></div></div>`).join('')
+                : `<p class="hint-text">Abhi koi mission itihas nahi hai.</p>`);
+
       card.innerHTML = `
-        <div class="modal-head"><h2>Khalilpura Ki Kahani (${snap.missionsDone}/${snap.totalMissions})</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
-        <div class="shop-items">
-          ${STORY_MISSIONS.map((m, idx) => {
-            const done = idx < snap.missionsDone;
-            const cur = snap.activeMission?.level === m.level;
-            return `<div class="shop-row ${cur ? 'mission-cur' : done ? 'mission-done' : ''}">
-              <div>
-                <strong>L${m.level}: ${m.title} ${done ? '✓' : cur ? '(ACTIVE)' : ''}</strong>
-                <span>${m.story}</span><br/>
-                <span style="color:var(--gold)">Goal: ${m.objective} • Reward: ₹${m.rewardRs} + ${m.rewardXp} XP</span>
-              </div>
-              <button class="mini-btn go" data-mwp="${idx}">${done ? 'Done' : 'Guide'}</button>
-            </div>`;
-          }).join('')}
+        <div class="modal-head"><h2>Missions & Utsav (${snap.missionsDone}/${snap.totalMissions})</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="tab-bar">
+          <button class="${this.missionTab === 'story' ? 'active' : ''}" data-mtab="story">Story</button>
+          <button class="${this.missionTab === 'daily' ? 'active' : ''}" data-mtab="daily">Aaj Ke (${dmList.filter((d) => !d.completed).length})</button>
+          <button class="${this.missionTab === 'history' ? 'active' : ''}" data-mtab="history">Itihas</button>
         </div>
+        <div class="shop-items">${body}</div>
       `;
       card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelectorAll('[data-mtab]').forEach((el) =>
+        el.addEventListener('click', () => {
+          this.missionTab = el.getAttribute('data-mtab') as typeof this.missionTab;
+          this.renderModal(snap);
+        }),
+      );
       card.querySelectorAll('[data-mwp]').forEach((el) =>
         el.addEventListener('click', () => {
           const m = STORY_MISSIONS[Number(el.getAttribute('data-mwp'))];
@@ -1144,20 +1331,60 @@ export class VillageHUD {
       card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
       card.querySelectorAll('[data-chai]').forEach((el) => el.addEventListener('click', () => this.engine.buyChaiItem(el.getAttribute('data-chai')!)));
     } else if (snap.shopMode === 'kirana') {
+      const sellKeys = Object.keys(SELL_PRICES) as Array<keyof typeof SELL_PRICES>;
+      const txs = snap.transactions ?? [];
+      const body =
+        this.kiranaTab === 'buy'
+          ? KIRANA_ITEMS.map(
+              (m) => `<button class="shop-row" data-kirana="${m.id}">
+                <div><strong>${m.name}</strong><span>${m.desc}</span></div>
+                <b class="price-tag">₹${m.price}</b>
+              </button>`,
+            ).join('')
+          : this.kiranaTab === 'sell'
+            ? sellKeys.map((k) => {
+                const qty = k === 'eggs' ? (snap.inventory.eggs ?? 0) : snap.inventory[k];
+                return `<button class="shop-row" data-sell="${k}" ${qty <= 0 ? 'disabled style="opacity:.5"' : ''}>
+                  <div><strong>${SELL_PRICES[k].label}</strong><span>Bag mein: <b>${qty}</b></span></div>
+                  <b class="price-tag">+₹${SELL_PRICES[k].price}</b>
+                </button>`;
+              }).join('')
+            : (txs.length > 0
+                ? txs.slice(0, 15).map((t) => `<div class="shop-row">
+                    <div><strong>${t.label}</strong><span>Din ${t.day} • ${t.time}</span></div>
+                    <b class="price-tag" style="color:${t.amount >= 0 ? '#86efac' : '#fca5a5'}">${t.amount >= 0 ? '+' : ''}₹${t.amount}</b>
+                  </div>`).join('')
+                : `<p class="hint-text">Abhi koi len-den (transaction) nahi hua hai.</p>`);
+
       card.innerHTML = `
         <div class="modal-head"><h2>Kisan Kirana Dukan</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
-        <div class="bal-line">Aapke paas: <b>₹${snap.rupees}</b></div>
-        <div class="shop-items">
-          ${KIRANA_ITEMS.map(
-            (m) => `<button class="shop-row" data-kirana="${m.id}">
-              <div><strong>${m.name}</strong><span>${m.desc}</span></div>
-              <b class="price-tag">₹${m.price}</b>
-            </button>`,
-          ).join('')}
+        <div class="bal-line">Wallet: <b>₹${snap.rupees}</b> • Dukan mein Kharido, Becho aur Hisab dekho</div>
+        <div class="tab-bar">
+          <button class="${this.kiranaTab === 'buy' ? 'active' : ''}" data-ktab="buy">Kharido (Buy)</button>
+          <button class="${this.kiranaTab === 'sell' ? 'active' : ''}" data-ktab="sell">Becho (Sell)</button>
+          <button class="${this.kiranaTab === 'ledger' ? 'active' : ''}" data-ktab="ledger">Hisab</button>
+        </div>
+        <div class="shop-items">${body}</div>
+        <div style="margin-top:8px;display:flex;gap:8px">
+          ${snap.inTemplateInterior
+            ? `<button class="btn-secondary" style="width:100%" id="k-exit-shop">Darwaza: Bahar Niklo</button>`
+            : `<button class="btn-secondary" style="width:100%" id="k-enter-shop">Dukan Ke Andar Jao (Interior)</button>`}
         </div>
       `;
       card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelector('#k-enter-shop')?.addEventListener('click', () => this.engine.enterShopInterior('kirana'));
+      card.querySelector('#k-exit-shop')?.addEventListener('click', () => {
+        this.engine.setShopMode(null);
+        this.engine.exitTemplateInterior();
+      });
+      card.querySelectorAll('[data-ktab]').forEach((el) =>
+        el.addEventListener('click', () => {
+          this.kiranaTab = el.getAttribute('data-ktab') as typeof this.kiranaTab;
+          this.renderModal(snap);
+        }),
+      );
       card.querySelectorAll('[data-kirana]').forEach((el) => el.addEventListener('click', () => this.engine.buyKiranaItem(el.getAttribute('data-kirana')!)));
+      card.querySelectorAll('[data-sell]').forEach((el) => el.addEventListener('click', () => this.engine.sellInventoryItem(el.getAttribute('data-sell') as keyof typeof SELL_PRICES)));
     } else if (snap.shopMode === 'dukan_manage') {
       card.innerHTML = `
         <div class="modal-head"><h2>Apni Dukan Manager</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
@@ -1216,17 +1443,24 @@ export class VillageHUD {
           <button class="chip-btn ${snap.timeSpeed === 20 ? 'active' : ''}" data-s="20">20x</button>
           <button class="chip-btn ${snap.autoWeather ? 'active' : ''}" id="w-auto">Auto</button>
         </div>
+        <div class="sec-title" style="margin-top:12px">Season (Ritu)</div>
+        <div class="chip-grid">
+          ${(['auto', 'vasant', 'garmi', 'barsat', 'sardi'] as SeasonSetting[])
+            .map((se) => `<button class="chip-btn ${(snap.settings.season ?? 'auto') === se ? 'active' : ''}" data-season="${se}">${se.toUpperCase()}</button>`)
+            .join('')}
+        </div>
       `;
       card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
       card.querySelectorAll('[data-w]').forEach((el) => el.addEventListener('click', () => this.engine.setWeather(el.getAttribute('data-w') as WeatherType)));
       card.querySelectorAll('[data-t]').forEach((el) => el.addEventListener('click', () => this.engine.setTimeOfDay(Number(el.getAttribute('data-t')))));
       card.querySelectorAll('[data-s]').forEach((el) => el.addEventListener('click', () => this.engine.setTimeSpeed(Number(el.getAttribute('data-s')))));
       card.querySelector('#w-auto')!.addEventListener('click', () => this.engine.setAutoWeather(!snap.autoWeather));
+      card.querySelectorAll('[data-season]').forEach((el) => el.addEventListener('click', () => this.engine.updateSettings({ season: el.getAttribute('data-season') as SeasonSetting })));
     } else if (snap.shopMode === 'life_panel') {
       const stageMeta = LIFE_STAGE_META[snap.lifeStage];
       card.innerHTML = `
         <div class="modal-head"><h2>${snap.playerName} • Level ${snap.level}</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
-        <div class="bal-line"><b>${stageMeta.label}</b> • Age ${snap.ageYears} • Stamina ${Math.round(snap.stats.stamina)}%</div>
+        <div class="bal-line"><b>${stageMeta.label}</b> • Age ${snap.ageYears} • Wallet <b>₹${snap.rupees}</b></div>
         <div class="stats-grid">
           <div><b>₹${snap.rupees}</b><span>Rupaye</span></div>
           <div><b>L${snap.houseLevel}</b><span>Apna Ghar</span></div>
@@ -1235,16 +1469,129 @@ export class VillageHUD {
           <div><b>${snap.karma}</b><span>Karma</span></div>
           <div><b>${snap.friendsMade}</b><span>Dost</span></div>
         </div>
+        <div class="sec-title" style="margin-top:10px">Parivar & Dainik Jeevan (${snap.married ? snap.spouseName : 'Maa & Baba'})</div>
+        <div class="chip-grid">
+          <button class="chip-btn" id="fam-talk">Saath Baat</button>
+          <button class="chip-btn" id="fam-eat">Saath Khana</button>
+          <button class="chip-btn" id="fam-rest">Ghar Aaram</button>
+        </div>
         <div class="modal-list" style="margin-top:10px">
+          <div style="display:flex;gap:6px">
+            <button class="btn-secondary" style="flex:1" id="lp-bag">Bag & Hisab</button>
+            <button class="btn-secondary" style="flex:1" id="lp-wardrobe">Kapde / Baal</button>
+            <button class="btn-secondary" style="flex:1" id="lp-events">Gaon Utsav</button>
+          </div>
           <button class="btn-primary" id="lp-shaadi">${snap.married ? `Parivar Badhao (${snap.childrenCount} bachche)` : 'Shaadi Karo (Age 20+ • ₹300)'}</button>
-          <button class="btn-secondary" id="lp-missions">Story Missions Dekho</button>
+          <button class="btn-secondary" id="lp-missions">Story & Daily Missions Dekho</button>
           <button class="btn-secondary" id="lp-age">Agla Saal (+1 Age)</button>
         </div>
       `;
       card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelector('#fam-talk')!.addEventListener('click', () => this.engine.familyAction('talk'));
+      card.querySelector('#fam-eat')!.addEventListener('click', () => this.engine.familyAction('eat'));
+      card.querySelector('#fam-rest')!.addEventListener('click', () => this.engine.familyAction('rest'));
+      card.querySelector('#lp-bag')!.addEventListener('click', () => this.engine.setShopMode('inventory'));
+      card.querySelector('#lp-wardrobe')!.addEventListener('click', () => this.engine.setShopMode('wardrobe'));
+      card.querySelector('#lp-events')!.addEventListener('click', () => this.engine.setShopMode('events'));
       card.querySelector('#lp-shaadi')!.addEventListener('click', () => this.engine.proposeShaadi());
       card.querySelector('#lp-missions')!.addEventListener('click', () => this.engine.setShopMode('missions'));
       card.querySelector('#lp-age')!.addEventListener('click', () => this.engine.advanceAgeManual());
+    } else if (snap.shopMode === 'inventory') {
+      const inv = snap.inventory;
+      const eggs = inv.eggs ?? 0;
+      const txs = snap.transactions ?? [];
+      card.innerHTML = `
+        <div class="modal-head"><h2>Bag & Hisab (Inventory)</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="bal-line">Wallet: <b>₹${snap.rupees}</b> • Beej Pack: <b>${inv.seeds}</b> • Dukan Stock: <b>${snap.dukanStock}</b></div>
+        <div class="shop-items">
+          ${(['dhaan', 'gehun', 'sarson', 'makka'] as CropType[]).map((k) => `
+            <div class="shop-row">
+              <div><strong>${SELL_PRICES[k].label}</strong><span>Matra: <b>${inv[k]}</b></span></div>
+              <button class="mini-btn go" data-inv-sell="${k}" ${inv[k] <= 0 ? 'disabled style="opacity:.45"' : ''}>Becho ₹${SELL_PRICES[k].price}</button>
+            </div>`).join('')}
+          <div class="shop-row">
+            <div><strong>Taaza Doodh (Milk)</strong><span>Matra: <b>${inv.milk}</b></span></div>
+            <div style="display:flex;gap:4px">
+              <button class="mini-btn" data-inv-use="milk" ${inv.milk <= 0 ? 'disabled style="opacity:.45"' : ''}>Piyo</button>
+              <button class="mini-btn go" data-inv-sell="milk" ${inv.milk <= 0 ? 'disabled style="opacity:.45"' : ''}>₹${SELL_PRICES.milk.price}</button>
+            </div>
+          </div>
+          <div class="shop-row">
+            <div><strong>Desi Ande (Eggs)</strong><span>Matra: <b>${eggs}</b></span></div>
+            <div style="display:flex;gap:4px">
+              <button class="mini-btn" data-inv-use="eggs" ${eggs <= 0 ? 'disabled style="opacity:.45"' : ''}>Khao</button>
+              <button class="mini-btn go" data-inv-sell="eggs" ${eggs <= 0 ? 'disabled style="opacity:.45"' : ''}>₹${SELL_PRICES.eggs.price}</button>
+            </div>
+          </div>
+          <div class="shop-row">
+            <div><strong>Litti-Chokha Pack</strong><span>Matra: <b>${inv.litti}</b></span></div>
+            <button class="mini-btn" data-inv-use="litti" ${inv.litti <= 0 ? 'disabled style="opacity:.45"' : ''}>Khao</button>
+          </div>
+          <div class="shop-row">
+            <div><strong>Sattu Packet</strong><span>Matra: <b>${inv.sattu}</b></span></div>
+            <button class="mini-btn" data-inv-use="sattu" ${inv.sattu <= 0 ? 'disabled style="opacity:.45"' : ''}>Piyo</button>
+          </div>
+        </div>
+        ${txs.length > 0 ? `<div class="sec-title" style="margin-top:8px">Haal Ke Len-Den</div>
+        <div class="shop-items" style="max-height:90px">
+          ${txs.slice(0, 6).map((t) => `<div class="shop-row"><div><strong>${t.label}</strong><span>Din ${t.day}</span></div><b class="price-tag" style="color:${t.amount >= 0 ? '#86efac' : '#fca5a5'}">${t.amount >= 0 ? '+' : ''}₹${t.amount}</b></div>`).join('')}
+        </div>` : ''}
+      `;
+      card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelectorAll('[data-inv-sell]').forEach((el) => el.addEventListener('click', () => this.engine.sellInventoryItem(el.getAttribute('data-inv-sell') as keyof typeof SELL_PRICES)));
+      card.querySelectorAll('[data-inv-use]').forEach((el) => el.addEventListener('click', () => this.engine.useInventoryItem(el.getAttribute('data-inv-use') as 'litti' | 'sattu' | 'milk' | 'eggs')));
+    } else if (snap.shopMode === 'wardrobe') {
+      const outfit = snap.outfit ?? { outfitId: 'default_stage', hairId: 'black', ownedOutfits: ['default_stage', 'school_blue'] };
+      const stageOutfits = WARDROBE_OUTFITS.filter((o) => o.stages.includes(snap.lifeStage));
+      card.innerHTML = `
+        <div class="modal-head"><h2>Kapde & Baal (Wardrobe)</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="bal-line">Stage: <b>${LIFE_STAGE_META[snap.lifeStage].label}</b> • Wallet: <b>₹${snap.rupees}</b></div>
+        <div class="sec-title">Poshak Chuno (Outfits)</div>
+        <div class="shop-items" style="max-height:190px">
+          ${stageOutfits.map((o) => {
+            const owned = o.cost === 0 || outfit.ownedOutfits.includes(o.id);
+            const active = outfit.outfitId === o.id;
+            return `<button class="shop-row ${active ? 'mission-cur' : ''}" data-outfit="${o.id}">
+              <div><strong>${o.label} ${active ? '✓' : ''}</strong><span>${o.hindi}</span></div>
+              <b class="price-tag">${active ? 'Pehna Hai' : owned ? 'Pehno' : `₹${o.cost}`}</b>
+            </button>`;
+          }).join('')}
+        </div>
+        <div class="sec-title" style="margin-top:10px">Baal Ka Rang (Hair Style Tone)</div>
+        <div class="chip-grid">
+          ${HAIR_COLORS.map((h) => `<button class="chip-btn ${outfit.hairId === h.id ? 'active' : ''}" data-hair="${h.id}">${h.label}</button>`).join('')}
+        </div>
+      `;
+      card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelectorAll('[data-outfit]').forEach((el) => el.addEventListener('click', () => this.engine.selectOutfit(el.getAttribute('data-outfit')!)));
+      card.querySelectorAll('[data-hair]').forEach((el) => el.addEventListener('click', () => this.engine.selectHair(el.getAttribute('data-hair')!)));
+    } else if (snap.shopMode === 'events') {
+      const actEv = snap.activeEvent;
+      card.innerHTML = `
+        <div class="modal-head"><h2>Gaon Ke Utsav (Village Events)</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="bal-line">${actEv ? `Abhi Chal Raha: <b>${actEv.title}</b> (${Math.max(1, Math.round(actEv.remainingSec))}s bache)` : 'Koi bhi tyohaar/utsaav chuno aur gaon mein raunak badhao!'}</div>
+        <div class="shop-items">
+          ${VILLAGE_EVENT_CATALOG.map((e) => {
+            const isCur = actEv?.id === e.id;
+            return `<div class="shop-row ${isCur ? 'mission-cur' : ''}">
+              <div>
+                <strong>${e.title} ${isCur ? '(LIVE)' : ''}</strong>
+                <span>${e.hindiDesc}</span><br/>
+                <span style="color:var(--gold)">Utsav Upahar: +₹${e.rewardRs} • +${e.karmaGain} Karma</span>
+              </div>
+              <button class="mini-btn go" data-ev="${e.id}">${isCur ? 'Band' : 'Shuru'}</button>
+            </div>`;
+          }).join('')}
+        </div>
+      `;
+      card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelectorAll('[data-ev]').forEach((el) =>
+        el.addEventListener('click', () => {
+          const id = el.getAttribute('data-ev') as VillageEventId;
+          if (actEv?.id === id) this.engine.stopVillageEvent();
+          else this.engine.startVillageEvent(id);
+        }),
+      );
     } else if (snap.shopMode === 'map') {
       const places: Array<{ name: string; x: number; z: number; yaw?: number }> = [
         { name: 'Apna Ghar (Door)', x: -24, z: 16.5, yaw: 0 },
@@ -1298,6 +1645,118 @@ export class VillageHUD {
           this.engine.teleportTo(p.x, p.z, p.name, p.yaw);
         }),
       );
+    } else if (snap.shopMode === 'garage') {
+      const list = snap.garageVehicles || [];
+      card.innerHTML = `
+        <div class="modal-head"><h2>Gaon Garage & Showroom • ₹${snap.rupees}</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <p class="hint-text" style="margin:0 0 8px">6 Vehicles: Select, Buy, Paint (₹25), Refuel/Jerrycan (₹40), Repair & Upgrades!</p>
+        <div class="garage-grid">
+          ${list
+            .map((v) => {
+              const upgLabels: Array<[keyof VehicleUpgrades, string]> = [
+                ['engine', 'Engine'],
+                ['brakes', 'Brakes'],
+                ['tank', 'Tank'],
+                ['body', 'Body'],
+              ];
+              return `<div class="veh-card ${v.isActive ? 'active' : ''}">
+                <div class="veh-card-head">
+                  <div>
+                    <strong>${v.name} ${v.isActive ? '• DRIVING' : ''}</strong>
+                    <span>${v.hindiType} • ${v.plate} • ${v.distM}m door</span>
+                  </div>
+                  <b class="price-tag">${v.owned ? 'OWNED' : `₹${v.buyPrice}`}</b>
+                </div>
+                <div class="veh-stats-row">
+                  <span>Speed: <b>${v.maxSpeedKmh} km/h</b></span>
+                  ${v.usesFuel ? `<span>⛽ Fuel: <b>${v.fuel}%</b></span>` : '<span>Pedal (No Fuel)</span>'}
+                  <span>🔧 Cond: <b>${v.condition}%</b></span>
+                </div>
+                ${
+                  v.owned
+                    ? `<div class="paint-row">
+                         <span style="font-size:11px;opacity:.8">Rang (₹25):</span>
+                         ${VEHICLE_PAINTS.map(
+                           (p) =>
+                             `<button class="paint-dot ${v.color === p.hex ? 'active' : ''}" style="background:${p.css}" title="${p.label}" data-paint="${v.id}:${p.hex}"></button>`,
+                         ).join('')}
+                       </div>
+                       <div class="upg-row">
+                         ${upgLabels
+                           .map(([k, lbl]) => {
+                             const lvl = v.upgrades[k] || 0;
+                             const cost = VEHICLE_UPGRADE_COSTS[lvl];
+                             return `<button class="mini-btn" ${lvl >= 3 ? 'disabled' : ''} data-upg="${v.id}:${k}">${lbl} L${lvl}${lvl < 3 ? ` (₹${cost})` : ' MAX'}</button>`;
+                           })
+                           .join('')}
+                       </div>
+                       <div class="veh-actions">
+                         <button class="mini-btn go" data-drive="${v.id}">${v.isActive ? 'Continue Drive' : 'Bulao & Chalao'}</button>
+                         ${v.usesFuel && v.fuel < v.maxFuel - 1 ? `<button class="mini-btn" data-jerry="${v.id}">Jerrycan +35% (₹40)</button>` : ''}
+                         ${v.condition < 99 ? `<button class="mini-btn" data-rep="${v.id}">Repair (₹${Math.max(20, Math.round((100 - v.condition) * 0.7))})</button>` : ''}
+                       </div>`
+                    : `<div class="veh-actions">
+                         <button class="mini-btn go" data-buy="${v.id}">Kharido • ₹${v.buyPrice}</button>
+                       </div>`
+                }
+              </div>`;
+            })
+            .join('')}
+        </div>
+      `;
+      card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelectorAll('[data-buy]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.buyVehicle(el.getAttribute('data-buy')!)),
+      );
+      card.querySelectorAll('[data-drive]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.summonAndDriveVehicle(el.getAttribute('data-drive')!)),
+      );
+      card.querySelectorAll('[data-jerry]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.refuelVehicle(el.getAttribute('data-jerry')!, false)),
+      );
+      card.querySelectorAll('[data-rep]').forEach((el) =>
+        el.addEventListener('click', () => this.engine.repairVehicle(el.getAttribute('data-rep')!)),
+      );
+      card.querySelectorAll('[data-paint]').forEach((el) =>
+        el.addEventListener('click', () => {
+          const [id, hexStr] = el.getAttribute('data-paint')!.split(':');
+          this.engine.paintVehicle(id, Number(hexStr));
+        }),
+      );
+      card.querySelectorAll('[data-upg]').forEach((el) =>
+        el.addEventListener('click', () => {
+          const [id, stat] = el.getAttribute('data-upg')!.split(':');
+          this.engine.upgradeVehicle(id, stat as keyof VehicleUpgrades);
+        }),
+      );
+    } else if (snap.shopMode === 'petrol') {
+      const list = (snap.garageVehicles || []).filter((v) => v.owned);
+      const cur = snap.activeVehicle ? list.find((x) => x.id === snap.activeVehicle!.id) : list.find((x) => x.usesFuel);
+      card.innerHTML = `
+        <div class="modal-head"><h2>Bhagwati Petroleum (NH Link) • ₹${snap.rupees}</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <p class="hint-text" style="margin:0 0 10px">Fuel, Mechanic Repair, ya Delivery Shift karke kamai karo!</p>
+        <div class="modal-list">
+          ${
+            cur && cur.usesFuel
+              ? cur.fuel < cur.maxFuel - 1
+                ? `<button class="btn-primary" id="pet-refuel">Full Tank: ${cur.name} (${cur.fuel}% → 100%)</button>`
+                : `<button class="btn-secondary" disabled>Tank Full: ${cur.name} (100%)</button>`
+              : ''
+          }
+          ${
+            cur && cur.condition < 99
+              ? `<button class="btn-secondary" id="pet-repair">Mechanic Repair: ${cur.name} (${cur.condition}% → 100%)</button>`
+              : ''
+          }
+          <button class="btn-secondary" id="pet-job">Delivery Shift Kaam (+₹${snap.ageYears < 16 ? 50 : 95})</button>
+          <button class="btn-secondary" id="pet-garage">Vehicles & Garage Kholo (All 6)</button>
+        </div>
+      `;
+      card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
+      card.querySelector('#pet-refuel')?.addEventListener('click', () => cur && this.engine.refuelVehicle(cur.id, true));
+      card.querySelector('#pet-repair')?.addEventListener('click', () => cur && this.engine.repairVehicle(cur.id));
+      card.querySelector('#pet-job')?.addEventListener('click', () => this.engine.petrolShiftJob());
+      card.querySelector('#pet-garage')?.addEventListener('click', () => this.engine.setShopMode('garage'));
     }
   }
 
