@@ -48,14 +48,14 @@ export class NPCSystem {
     const headGeo = new THREE.SphereGeometry(0.2, 8, 6);
     this.headMesh = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial({ roughness: 0.78 }), count);
 
-    const torsoGeo = new THREE.CylinderGeometry(0.23, 0.2, 0.64, 8);
+    const torsoGeo = new THREE.CylinderGeometry(0.23, 0.21, 0.72, 8);
     this.torsoMesh = new THREE.InstancedMesh(torsoGeo, new THREE.MeshStandardMaterial({ roughness: 0.85 }), count);
 
     const armGeo = new THREE.CylinderGeometry(0.06, 0.05, 0.56, 6);
     this.armLMesh = new THREE.InstancedMesh(armGeo, new THREE.MeshStandardMaterial({ roughness: 0.82 }), count);
     this.armRMesh = new THREE.InstancedMesh(armGeo, new THREE.MeshStandardMaterial({ roughness: 0.82 }), count);
 
-    const legGeo = new THREE.CylinderGeometry(0.08, 0.065, 0.66, 6);
+    const legGeo = new THREE.CylinderGeometry(0.088, 0.068, 0.82, 6);
     this.legLMesh = new THREE.InstancedMesh(legGeo, new THREE.MeshStandardMaterial({ roughness: 0.9 }), count);
     this.legRMesh = new THREE.InstancedMesh(legGeo, new THREE.MeshStandardMaterial({ roughness: 0.9 }), count);
 
@@ -332,12 +332,12 @@ export class NPCSystem {
       dummy.updateMatrix();
       this.armRMesh.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(n.x + perpX * 0.12, 0.34 * s, n.z + perpZ * 0.12);
+      dummy.position.set(n.x + perpX * 0.12, 0.40 * s, n.z + perpZ * 0.12);
       dummy.rotation.set(swing, n.yaw, 0);
       dummy.updateMatrix();
       this.legLMesh.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(n.x - perpX * 0.12, 0.34 * s, n.z - perpZ * 0.12);
+      dummy.position.set(n.x - perpX * 0.12, 0.40 * s, n.z - perpZ * 0.12);
       dummy.rotation.set(-swing, n.yaw, 0);
       dummy.updateMatrix();
       this.legRMesh.setMatrixAt(i, dummy.matrix);

@@ -34,6 +34,7 @@ export interface GameSettings {
   colorMode: ColorMode;
   driveMode: DriveControlMode;
   steerSensitivity: number;
+  cameraSensitivity: number;
   headlightMode: HeadlightMode;
   buttonLayout: Partial<Record<CustomizableBtnId, ButtonLayoutItem>>;
 }
@@ -44,6 +45,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   colorMode: 'realistic',
   driveMode: 'buttons',
   steerSensitivity: 1.0,
+  cameraSensitivity: 1.0,
   headlightMode: 'auto',
   buttonLayout: {},
 };

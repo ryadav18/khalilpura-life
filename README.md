@@ -1,4 +1,4 @@
-# Khalilpura: Zindagi v4.0.0 (खलीलपुरा: ज़िंदगी)
+# Khalilpura: Zindagi v5.0.0 (खलीलपुरा: ज़िंदगी)
 
 **Open-World 3D Human Life Journey & Action Game** set in **Khalilpura village, Arwal district, Bihar, India (PIN 804426)** — built for **Android APK (Capacitor 7 + GitHub Actions)** and WebGL2!
 
@@ -9,7 +9,27 @@
 - **Latest Direct APK:** https://github.com/ryadav18/khalilpura-life/releases/download/latest/Khalilpura-Life-debug.apk
 - **Releases Page:** https://github.com/ryadav18/khalilpura-life/releases/tag/latest
 
-## What's New in v4.0.0
+## What's New in v5.0.0
+
+1. **Realistic Player Character & PBR Character Textures (`characterTextures.ts` + `humanoidRig.ts`)**:
+   - Sculpted oval cranium (temples, cheekbones, brow ridge, recessed eye sockets, tapered jaw & chin), detailed nose bridge/tip/nostrils, outer/inner ears, sclera + brown iris + pupil + specular catchlight + smooth upper eyelids blinking, upper/lower lips framing the talking mouth cavity, layered swept hair with sideburns & nape volume, and life-stage facial aging (`Bachpan` clean → `Jawani` trimmed mustache → `Grihastha` stubble & beard → `Budhapa` white beard & smile lines).
+   - Anatomical `LatheGeometry` pelvis, torso, sleeves, forearms, thighs & calves with `spinePivot` → `chestGroup` → `neckPivot` → `wristPivot` → `anklePivot` articulation, Mandarin collar kurta placket with buttons & chest pocket, curved draped **Bihar checkered gamcha**, leather belt & brass buckle, steel right-wrist **kada**, sculpted palm/thumb/fingers, **leather chappals/sandals**, segmented bamboo **lathi** with nodes, curved wooden cane, and grounded contact shadow blob!
+   - All procedural canvas textures (zero external download bloat) cached & shared cleanly across player, talking villagers, and Badmash fighters.
+2. **Smooth Blended Animation & Distance-Synced Footsteps (`playerController.ts`)**:
+   - Damped state transitions across idle (breathing chest expansion, subtle weight shift, micro head-look), walk, run, turn banking/lean, jump takeoff anticipation, airborne tuck, landing squash + dust puff, block, combat combos, and smooth vehicle seat mount/dismount!
+   - Stride phase driven by actual horizontal travel distance so feet stay planted with zero skating — audio footsteps fire on exact foot-ground contact!
+3. **Smoothed Third-Person Camera & Sensitivity Setting**:
+   - Smooth damped follow with subtle heading look-ahead, vertical jump damping, and collision detection against **both building walls AND large tree trunks** (no high bird's-eye angle, no zoom controls).
+   - New **Camera Sensitivity (`0.5x – 1.8x`)** slider in `Settings → Controls` (persisted in save data).
+4. **Upgraded Bihar Environment, Sky, Clouds & Golden-Hour Lighting**:
+   - Enlarged **540m sky dome** with multi-layer drifting **cumulus + wispy cirrus clouds**, golden-hour silver-lining scattering, Rayleigh horizon glow, Milky Way stars, and fixed **Pokhar ghat diya shimmer** at `(60, -38)`.
+   - Richer procedural **meadow grass** (blade texture + wildflowers), weathered **asphalt** (tire tracks + fissures), gnarled **tree bark diffuse/bump maps**, and **feathered radial headlight glow** decal faded gently in bright daylight.
+   - Branching **Banyan/Peepal/Mango/Neem trees** (flared root buttresses, spreading limbs, layered multi-tone crowns, hanging banyan aerial roots), curved ringed **Taar Palms** with drooping fronds, leaning node-ringed **Bamboo groves**, `1,350` instanced swaying **grass tufts & wild shrubs**, golden **bhusa haystacks**, brick roof **parapet rims**, and roadside **Bazar** props (bamboo shed posts, steel chai kettle, biscuit jars, wooden customer bench, ration sacks, Apni Dukan crate & matka).
+5. **Authentic Village Ambience Audio & Distance-Tiered LOD**:
+   - Added morning **koel song**, distant **crow caw**, gentle wind breeze swells, and soft morning/dusk **temple bell** chimes (auto-attenuated indoors).
+   - Distance-tiered **`updateLOD()`** culling for fine tree branches, aerial roots, haystacks, and instanced grass tufts respecting `Smooth` / `Balanced` / `Ultra` / `Ultra Extreme` presets — preserving the full **640×640** map and every existing vehicle, NPC, shop, mission, and control!
+
+## Earlier Updates (v4.0.0)
 
 ### User-Requested Upgrades
 1. **Graphics, FPS & 5 Colour Modes (Live Settings)**:

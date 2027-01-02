@@ -59,6 +59,19 @@ export class WeatherSystem {
     this.dustPoints.visible = false;
     this.group.add(this.dustPoints);
 
+    // Soft radial sprite texture so steam/smoke & fireflies never render as flat squares!
+    const puffCanvas = document.createElement('canvas');
+    puffCanvas.width = 64;
+    puffCanvas.height = 64;
+    const pctx = puffCanvas.getContext('2d')!;
+    const pg = pctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    pg.addColorStop(0, 'rgba(255,255,255,0.92)');
+    pg.addColorStop(0.45, 'rgba(255,255,255,0.42)');
+    pg.addColorStop(1, 'rgba(255,255,255,0)');
+    pctx.fillStyle = pg;
+    pctx.fillRect(0, 0, 64, 64);
+    const puffTex = new THREE.CanvasTexture(puffCanvas);
+
     // Fireflies (jugnu) around village pond & trees at dusk/night
     const fCount = 90;
     const fPos = new Float32Array(fCount * 3);
@@ -75,11 +88,19 @@ export class WeatherSystem {
     fGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3));
     this.fireflies = new THREE.Points(
       fGeo,
-      new THREE.PointsMaterial({ color: '#e9ff70', size: 0.48, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.PointsMaterial({
+        map: puffTex,
+        color: '#e9ff70',
+        size: 0.65,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
     );
     this.group.add(this.fireflies);
 
-    // Chulha / cooking smoke plumes
+    // Chulha / cooking smoke plumes (soft wispy puffs!)
     const sCount = Math.max(12, smokeSources.length * 8);
     this.smokePos = new Float32Array(sCount * 3);
     this.smokeLife = new Float32Array(sCount);
@@ -94,7 +115,14 @@ export class WeatherSystem {
     sGeo.setAttribute('position', new THREE.BufferAttribute(this.smokePos, 3));
     this.smokeParticles = new THREE.Points(
       sGeo,
-      new THREE.PointsMaterial({ color: '#d8d2c8', size: 1.5, transparent: true, opacity: 0.34, depthWrite: false }),
+      new THREE.PointsMaterial({
+        map: puffTex,
+        color: '#ded7cb',
+        size: 2.3,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+      }),
     );
     this.group.add(this.smokeParticles);
 
@@ -155,19 +183,19 @@ export class WeatherSystem {
     const sunX = Math.cos(sunAngle);
     const sunDir = new THREE.Vector3(sunX, sunY, 0.38).normalize();
 
-    const dayFactor = THREE.MathUtils.clamp((sunY + 0.12) / 0.45, 0, 1);
-    const sunsetFactor = Math.exp(-Math.pow((sunY - 0.08) / 0.2, 2));
+    const dayFactor = THREE.MathUtils.clamp((sunY + 0.14) / 0.48, 0, 1);
+    const sunsetFactor = Math.exp(-Math.pow((sunY - 0.09) / 0.22, 2));
     const nightAmount = 1 - dayFactor;
 
-    // Sky & Fog colors per time phase & weather
-    let topCol = new THREE.Color('#0c1730').lerp(new THREE.Color('#2d74c4'), dayFactor);
-    let horCol = new THREE.Color('#192544').lerp(new THREE.Color('#cde3f5'), dayFactor);
-    horCol.lerp(new THREE.Color('#f79652'), sunsetFactor * 0.85);
-    topCol.lerp(new THREE.Color('#5a5a8a'), sunsetFactor * 0.4);
+    // Sky & Fog colors per time phase (rich golden Bihar sunrise/sunset!)
+    let topCol = new THREE.Color('#091328').lerp(new THREE.Color('#276ec2'), dayFactor);
+    let horCol = new THREE.Color('#14213e').lerp(new THREE.Color('#d2e6f7'), dayFactor);
+    horCol.lerp(new THREE.Color('#ff9447'), sunsetFactor * 0.92);
+    topCol.lerp(new THREE.Color('#6a4f86'), sunsetFactor * 0.46);
 
-    let cloudCover = 0.22;
+    let cloudCover = 0.24;
     let rainAmount = 0;
-    let fogDensity = 0.0022 + nightAmount * 0.0012;
+    let fogDensity = 0.0020 + nightAmount * 0.0012;
 
     if (weather === 'badal') {
       cloudCover = 0.82;
@@ -224,30 +252,31 @@ export class WeatherSystem {
     }
     scene.background = horCol;
 
-    // Sun / Moon Light
+    // Sun / Moon Light (keep longer crisp golden-hour shadows at dawn/dusk!)
     sunLight.position.set(
-      playerX + (nightAmount > 0.5 ? -sunDir.x : sunDir.x) * 85,
-      Math.max(24, Math.abs(sunY) * 95),
-      playerZ + sunDir.z * 85,
+      playerX + (nightAmount > 0.5 ? -sunDir.x : sunDir.x) * 88,
+      Math.max(18, Math.abs(sunY) * 95),
+      playerZ + sunDir.z * 88,
     );
     sunLight.target.position.set(playerX, 0, playerZ);
     sunLight.target.updateMatrixWorld();
 
-    const sunColor = new THREE.Color('#fff4d8').lerp(new THREE.Color('#ff9d52'), sunsetFactor * 0.85);
+    const sunColor = new THREE.Color('#fff5dc').lerp(new THREE.Color('#ff8e3c'), sunsetFactor * 0.9);
     if (nightAmount > 0.55) {
-      sunLight.color.set('#8db4ff');
-      sunLight.intensity = 0.55 + this.lightningFlash * 2.4;
+      sunLight.color.set('#8ab3ff');
+      sunLight.intensity = 0.58 + this.lightningFlash * 2.4;
     } else {
       sunLight.color.copy(sunColor);
       sunLight.intensity =
-        THREE.MathUtils.lerp(0.65, 2.25, dayFactor) *
+        THREE.MathUtils.lerp(0.75, 2.35, dayFactor) *
           (weather === 'barish' ? 0.52 : weather === 'badal' ? 0.72 : weather === 'kohra' ? 0.68 : 1.0) +
         this.lightningFlash * 2.8;
     }
 
-    hemiLight.color.copy(topCol).lerp(new THREE.Color('#ffffff'), 0.25);
-    hemiLight.groundColor.set(nightAmount > 0.5 ? '#201e1c' : '#6c624d');
-    hemiLight.intensity = THREE.MathUtils.lerp(0.42, 1.05, dayFactor);
+    // Cool sky fill vs warm rural Bihar earth bounce
+    hemiLight.color.copy(topCol).lerp(new THREE.Color('#d8eaff'), 0.34);
+    hemiLight.groundColor.set(nightAmount > 0.5 ? '#1c1a18' : sunsetFactor > 0.4 ? '#8c6140' : '#6c644b');
+    hemiLight.intensity = THREE.MathUtils.lerp(0.45, 1.08, dayFactor);
 
     // Night window glow & street lights
     const lampStrength = THREE.MathUtils.clamp((nightAmount - 0.15) * 1.4, 0, 1);

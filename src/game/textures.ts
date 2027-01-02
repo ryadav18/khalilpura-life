@@ -44,6 +44,9 @@ export interface TextureBundle {
   doorMap: THREE.CanvasTexture;
   shutterMap: THREE.CanvasTexture;
   windowGlowMap: THREE.CanvasTexture;
+  barkMap: THREE.CanvasTexture;
+  barkBump: THREE.CanvasTexture;
+  headlightGlowMap: THREE.CanvasTexture;
   signs: Record<string, THREE.CanvasTexture>;
 }
 
@@ -350,21 +353,45 @@ function createRoadTexture(): THREE.CanvasTexture {
     ctx.fillStyle = `rgba(${v},${v - 2},${v - 6},0.35)`;
     ctx.fillRect(rand() * size, rand() * size, 2, 2);
   }
+  // Subtle twin wheel-wear tracks along both lanes
+  for (const tx of [148, 364]) {
+    const tg = ctx.createLinearGradient(tx - 46, 0, tx + 46, 0);
+    tg.addColorStop(0, 'rgba(38,36,34,0)');
+    tg.addColorStop(0.5, 'rgba(34,32,30,0.22)');
+    tg.addColorStop(1, 'rgba(38,36,34,0)');
+    ctx.fillStyle = tg;
+    ctx.fillRect(tx - 46, 0, 92, size);
+  }
+  // Fine weathered asphalt cracks
+  ctx.strokeStyle = 'rgba(32,28,24,0.38)';
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < 8; i++) {
+    let cx = 75 + rand() * (size - 150);
+    let cy = rand() * size;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let s = 0; s < 5; s++) {
+      cx += (rand() - 0.5) * 28;
+      cy += 10 + rand() * 24;
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+  }
   // Dusty earthen shoulder tracks on both edges
-  const left = ctx.createLinearGradient(0, 0, 72, 0);
-  left.addColorStop(0, 'rgba(154,119,78,0.72)');
+  const left = ctx.createLinearGradient(0, 0, 78, 0);
+  left.addColorStop(0, 'rgba(154,119,78,0.82)');
   left.addColorStop(1, 'rgba(154,119,78,0)');
   ctx.fillStyle = left;
-  ctx.fillRect(0, 0, 72, size);
+  ctx.fillRect(0, 0, 78, size);
 
-  const right = ctx.createLinearGradient(size - 72, 0, size, 0);
+  const right = ctx.createLinearGradient(size - 78, 0, size, 0);
   right.addColorStop(0, 'rgba(154,119,78,0)');
-  right.addColorStop(1, 'rgba(154,119,78,0.72)');
+  right.addColorStop(1, 'rgba(154,119,78,0.82)');
   ctx.fillStyle = right;
-  ctx.fillRect(size - 72, 0, 72, size);
+  ctx.fillRect(size - 78, 0, 78, size);
 
   // Subtle dashed center mark worn down
-  ctx.fillStyle = 'rgba(232,224,200,0.42)';
+  ctx.fillStyle = 'rgba(232,224,200,0.38)';
   for (let y = 20; y < size; y += 128) {
     ctx.fillRect(size / 2 - 4, y, 8, 62);
   }
@@ -375,26 +402,36 @@ function createGrassTexture(): THREE.CanvasTexture {
   const size = 512;
   const [c, ctx] = makeCanvas(size, size);
   const rand = seededRand(909);
-  ctx.fillStyle = '#5f7e3c';
+  ctx.fillStyle = '#5c7d38';
   ctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 420; i++) {
+  // Organic sun-dappled meadow patches + warm Arwal alluvial soil peeks
+  for (let i = 0; i < 480; i++) {
     const v = rand();
     ctx.fillStyle =
-      v < 0.35
-        ? 'rgba(130,136,72,0.22)'
+      v < 0.32
+        ? 'rgba(136,144,68,0.24)'
         : v < 0.72
-          ? 'rgba(72,108,42,0.24)'
-          : 'rgba(148,118,74,0.16)';
+          ? 'rgba(66,104,38,0.26)'
+          : v < 0.92
+            ? 'rgba(154,122,74,0.18)'
+            : 'rgba(108,146,56,0.22)';
     ctx.beginPath();
-    ctx.ellipse(rand() * size, rand() * size, 12 + rand() * 34, 8 + rand() * 24, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.ellipse(rand() * size, rand() * size, 12 + rand() * 36, 8 + rand() * 24, rand() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
   }
-  for (let i = 0; i < 6000; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(122,158,64,0.22)' : 'rgba(54,82,30,0.22)';
-    ctx.fillRect(rand() * size, rand() * size, 2, 4);
+  // Fine layered grass blades & tiny wild yellow flower flecks
+  for (let i = 0; i < 8200; i++) {
+    const gx = rand() * size;
+    const gy = rand() * size;
+    ctx.fillStyle = rand() > 0.45 ? 'rgba(134,168,68,0.26)' : 'rgba(46,74,26,0.26)';
+    ctx.fillRect(gx, gy, 1.8, 4.5);
   }
-  return configureTex(c, 28, 28, true);
+  for (let i = 0; i < 95; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(232,208,92,0.52)' : 'rgba(244,242,226,0.45)';
+    ctx.fillRect(rand() * size, rand() * size, 2.5, 2.5);
+  }
+  return configureTex(c, 32, 32, true);
 }
 
 function createSoilTexture(): THREE.CanvasTexture {
@@ -497,10 +534,70 @@ function createSignTexture(bg: string, fg: string, line1: string, line2: string)
   return configureTex(c, 1, 1, true);
 }
 
+function createBarkTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  const [bc, bctx] = makeCanvas(size, size);
+  const rand = seededRand(1212);
+
+  ctx.fillStyle = '#5c4230';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#707070';
+  bctx.fillRect(0, 0, size, size);
+
+  // Vertical gnarled furrows authentically matching Banyan/Peepal/Mango/Neem bark
+  for (let x = 0; x < size; x += 4) {
+    const shade = Math.floor(62 + rand() * 48);
+    ctx.fillStyle = `rgb(${shade + 24},${shade + 6},${shade - 10})`;
+    ctx.fillRect(x, 0, 2 + rand() * 3, size);
+    const bv = Math.floor(85 + rand() * 140);
+    bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bctx.fillRect(x, 0, 2 + rand() * 3, size);
+  }
+  for (let i = 0; i < 65; i++) {
+    const bx = rand() * size;
+    const by = rand() * size;
+    const bw = 2 + rand() * 4;
+    const bh = 18 + rand() * 42;
+    ctx.fillStyle = rand() > 0.35 ? 'rgba(38,26,18,0.42)' : 'rgba(138,118,92,0.22)';
+    ctx.fillRect(bx, by, bw, bh);
+    bctx.fillStyle = 'rgba(28,28,28,0.55)';
+    bctx.fillRect(bx, by, bw, bh);
+  }
+  // Subtle dry moss patch near base
+  for (let i = 0; i < 22; i++) {
+    ctx.fillStyle = 'rgba(84,102,54,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(rand() * size, rand() * size, 8 + rand() * 18, 4 + rand() * 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return {
+    map: configureTex(c, 1, 2, true),
+    bump: configureTex(bc, 1, 2, false),
+  };
+}
+
+function createHeadlightGlowTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  const g = ctx.createRadialGradient(128, 128, 6, 128, 128, 124);
+  g.addColorStop(0, 'rgba(255,246,196,0.92)');
+  g.addColorStop(0.35, 'rgba(255,232,148,0.48)');
+  g.addColorStop(0.7, 'rgba(255,214,110,0.14)');
+  g.addColorStop(1, 'rgba(255,214,110,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createTextureBundle(): TextureBundle {
   const brick = createBrickTextures();
   const khaprail = createKhaprailTextures();
   const kharanja = createKharanjaTextures();
+  const bark = createBarkTextures();
 
   return {
     brickMap: brick.map,
@@ -519,6 +616,9 @@ export function createTextureBundle(): TextureBundle {
     doorMap: createDoorTexture(),
     shutterMap: createShutterTexture(),
     windowGlowMap: createWindowGlowTexture(),
+    barkMap: bark.map,
+    barkBump: bark.bump,
+    headlightGlowMap: createHeadlightGlowTexture(),
     signs: {
       vidyalaya: createSignTexture('#f5e5b8', '#1f3f6b', 'PRATHAMIK VIDYALAYA', 'KHALILPURA • ARWAL'),
       samudayik: createSignTexture('#1e4f68', '#fef3c7', 'SAMUDAYIK BHAWAN', 'KHALILPURA (BOOTH 024)'),

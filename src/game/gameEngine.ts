@@ -78,6 +78,7 @@ export class GameEngine {
   private activeDistress: DistressEvent | null = null;
   private distressTimer = 22;
   private exhaustAccum = 0;
+  private lodTimer = 0;
   private bumpCooldown = 0;
   private dustParticles: Array<{ mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number }> = [];
   private dustGroup = new THREE.Group();
@@ -627,9 +628,10 @@ export class GameEngine {
   }
 
   public orbitCamera(deltaYaw: number, deltaPitch: number): void {
+    const sens = this.settings.cameraSensitivity ?? 1.0;
     this.player.markManualCamera();
-    this.player.camYaw -= deltaYaw;
-    this.player.camPitch = THREE.MathUtils.clamp(this.player.camPitch + deltaPitch, -0.05, 0.34);
+    this.player.camYaw -= deltaYaw * sens;
+    this.player.camPitch = THREE.MathUtils.clamp(this.player.camPitch + deltaPitch * sens, -0.05, 0.34);
   }
 
   public setBlocking(active: boolean): void {
@@ -1735,7 +1737,9 @@ export class GameEngine {
         }
         if (glow) {
           glow.visible = showBeam;
-          (glow.material as THREE.MeshBasicMaterial).opacity = isHigh ? 0.34 : 0.2;
+          const isDarkOrStorm = this.state.timeOfDay > 17.5 || this.state.timeOfDay < 6.4 || this.state.weather === 'barish' || this.state.weather === 'kohra';
+          const dayFade = isDarkOrStorm ? 1.0 : 0.28;
+          (glow.material as THREE.MeshBasicMaterial).opacity = (isHigh ? 0.42 : 0.26) * dayFade;
         }
       });
 
@@ -1803,6 +1807,13 @@ export class GameEngine {
         },
         this.boostPressed,
         this.settings.steerSensitivity,
+        (isRun) => {
+          this.currentSurface = this.world.getSurfaceAt(this.player.x, this.player.z, this.state.weather === 'barish');
+          this.audio.playFootstep(this.currentSurface, isRun);
+        },
+        () => {
+          this.spawnImpactBurst(this.player.x, 0.14, this.player.z, 0xcab394, 5);
+        },
       );
 
       // Tire dust & Turbo Boost exhaust trail!
@@ -1823,9 +1834,6 @@ export class GameEngine {
         this.audio.updateEngine(this.player.activeVehicle.kind, this.player.activeVehicle.speed / this.player.activeVehicle.maxSpeed);
       } else {
         this.audio.updateEngine(null, 0);
-        if (this.player.isMoving && this.player.onGround) {
-          this.audio.playFootstep(this.currentSurface, this.sprinting || Math.hypot(this.inputX, this.inputY) > 0.85);
-        }
       }
 
       if (this.toast) {
@@ -1901,6 +1909,13 @@ export class GameEngine {
         this.village.roadMat, this.village.galiMat, this.village.flags,
       );
       this.village.updatePlots(this.world.plots, this.elapsed);
+      this.lodTimer -= dt;
+      if (this.lodTimer <= 0) {
+        this.lodTimer = 0.25;
+        const gm = this.settings.graphicsMode;
+        const lodDist = gm === 'smooth' ? 75 : gm === 'balanced' ? 120 : gm === 'ultra' ? 175 : 240;
+        this.village.updateLOD(this.player.x, this.player.z, lodDist, !inHome);
+      }
       this.audio.updateAmbience(this.state.timeOfDay, this.state.weather, this.elapsed, inHome);
 
       this.saveAccum += dt;

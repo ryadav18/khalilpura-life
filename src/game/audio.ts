@@ -19,6 +19,9 @@ export class VillageAudio {
   private speechEnabled = true;
   private unlocked = false;
   private lastBirdTime = 0;
+  private lastKoelTime = 0;
+  private lastCrowTime = 0;
+  private lastBellTime = 0;
   private lastCricketTime = 0;
   private lastThunderTime = 0;
   private lastStepTime = 0;
@@ -139,13 +142,26 @@ export class VillageAudio {
     const isDay = timeOfDay >= 6 && timeOfDay < 18.2;
     const isNight = timeOfDay >= 19 || timeOfDay < 5.2;
     const damp = inInterior ? 0.35 : 1.0;
+    const breeze = Math.sin(nowSec * 0.35) * 0.012 + Math.sin(nowSec * 0.17) * 0.008;
 
     this.rainGain.gain.setTargetAtTime((isRain ? 0.28 : 0) * damp, this.ctx.currentTime, 0.45);
-    this.windGain.gain.setTargetAtTime((isWind ? 0.22 : isRain ? 0.09 : 0.025) * damp, this.ctx.currentTime, 0.45);
+    this.windGain.gain.setTargetAtTime((isWind ? 0.24 : isRain ? 0.095 : Math.max(0.014, 0.032 + breeze)) * damp, this.ctx.currentTime, 0.45);
 
     if (isDay && !isRain && !inInterior && nowSec - this.lastBirdTime > 4 + Math.random() * 6) {
       this.lastBirdTime = nowSec;
       this.playBirdChirp();
+    }
+    if (timeOfDay >= 5.3 && timeOfDay < 11.5 && !isRain && !inInterior && nowSec - this.lastKoelTime > 18 + Math.random() * 14) {
+      this.lastKoelTime = nowSec;
+      this.playKoelSong();
+    }
+    if (isDay && !isRain && !inInterior && nowSec - this.lastCrowTime > 26 + Math.random() * 18) {
+      this.lastCrowTime = nowSec;
+      this.playCrowCaw();
+    }
+    if (((timeOfDay >= 6.0 && timeOfDay < 7.2) || (timeOfDay >= 17.8 && timeOfDay < 19.3)) && !isRain && nowSec - this.lastBellTime > 42 + Math.random() * 22) {
+      this.lastBellTime = nowSec;
+      this.playTempleBellDistant();
     }
     if (isNight && !isRain && nowSec - this.lastCricketTime > 1.8 + Math.random() * 2.5) {
       this.lastCricketTime = nowSec;
@@ -672,6 +688,66 @@ export class VillageAudio {
     osc.connect(filter).connect(g).connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.95);
+  }
+
+  public playKoelSong(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Iconic ascending Bihar spring morning "ku-oo, ku-oo" call!
+    [0, 0.72].forEach((offset, idx) => {
+      const t = now + offset;
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sine';
+      const base = 720 + idx * 45;
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.48, t + 0.34);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.026, t + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      osc.connect(g).connect(this.masterGain!);
+      osc.start(t);
+      osc.stop(t + 0.44);
+    });
+  }
+
+  public playCrowCaw(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [0, 0.34].forEach((offset) => {
+      const t = now + offset;
+      const osc = this.ctx!.createOscillator();
+      const bp = this.ctx!.createBiquadFilter();
+      const g = this.ctx!.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(520 + Math.random() * 60, t);
+      osc.frequency.exponentialRampToValueAtTime(380, t + 0.2);
+      bp.type = 'bandpass';
+      bp.frequency.value = 1100;
+      bp.Q.value = 2.0;
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.02, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(bp).connect(g).connect(this.masterGain!);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  public playTempleBellDistant(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [528, 1056].forEach((f, idx) => {
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      g.gain.setValueAtTime(0.032 / (idx + 1), now);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + 2.4);
+      osc.connect(g).connect(this.masterGain!);
+      osc.start(now);
+      osc.stop(now + 2.5);
+    });
   }
 
   public playActionPop(): void {

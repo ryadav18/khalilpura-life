@@ -34,6 +34,7 @@ export interface BuiltVillage {
   impactRing: THREE.Mesh;
   updateHouseLevel: (level: number) => void;
   updatePlots: (plots: FarmPlotDef[], time: number) => void;
+  updateLOD: (px: number, pz: number, maxDist: number, showGrass: boolean) => void;
 }
 
 export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): BuiltVillage {
@@ -41,6 +42,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   const nightLights: THREE.PointLight[] = [];
   const flags: THREE.Mesh[] = [];
   const smokeSources: THREE.Vector3[] = [];
+  const lodItems: Array<{ obj: THREE.Object3D; x: number; z: number; rangeMult: number }> = [];
 
   const groundMat = new THREE.MeshStandardMaterial({ map: tex.grassMap, roughness: 0.94, metalness: 0.0 });
   const roadMat = new THREE.MeshStandardMaterial({ map: tex.roadMap, roughness: 0.88, metalness: 0.04 });
@@ -534,61 +536,242 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   chabutra.receiveShadow = true;
   root.add(chabutra);
 
-  // Trees
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c412e', roughness: 0.96 });
-  const leafDark = new THREE.MeshStandardMaterial({ color: '#2d5a27', roughness: 0.88 });
-  const leafMid = new THREE.MeshStandardMaterial({ color: '#3f7531', roughness: 0.86 });
-  const leafBright = new THREE.MeshStandardMaterial({ color: '#578c38', roughness: 0.84 });
-  const bambooMat = new THREE.MeshStandardMaterial({ color: '#6b8e3d', roughness: 0.72 });
+  // Realistic Bihar Village Trees (Bark Texture, Branching Limbs, Layered Canopies, Curved Palms & Bamboo!)
+  const trunkMat = new THREE.MeshStandardMaterial({
+    color: '#6b4e38',
+    map: tex.barkMap,
+    bumpMap: tex.barkBump,
+    bumpScale: 0.08,
+    roughness: 0.94,
+  });
+  const aerialRootMat = new THREE.MeshStandardMaterial({ color: '#5c4634', roughness: 0.96 });
+  const leafDark = new THREE.MeshStandardMaterial({ color: '#265022', roughness: 0.9 });
+  const leafMid = new THREE.MeshStandardMaterial({ color: '#386f2d', roughness: 0.87 });
+  const leafBright = new THREE.MeshStandardMaterial({ color: '#518834', roughness: 0.85 });
+  const leafWarm = new THREE.MeshStandardMaterial({ color: '#619639', roughness: 0.84 });
+  const bambooMat = new THREE.MeshStandardMaterial({ color: '#698f3a', roughness: 0.68 });
+  const bambooNodeMat = new THREE.MeshStandardMaterial({ color: '#455e24', roughness: 0.82 });
 
-  for (const t of world.trees) {
+  for (let ti = 0; ti < world.trees.length; ti++) {
+    const t = world.trees[ti];
     const tg = new THREE.Group();
     tg.position.set(t.x, 0, t.z);
     const s = t.scale;
+    const fineGroup = new THREE.Group();
+    tg.add(fineGroup);
+
     if (t.kind === 'palm') {
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * s, 0.3 * s, 10 * s, 7), trunkMat);
-      trunk.position.y = 5 * s;
-      trunk.castShadow = true;
-      tg.add(trunk);
-      for (let f = 0; f < 7; f++) {
-        const a = (f / 7) * Math.PI * 2;
-        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.55 * s, 3.6 * s, 4), leafMid);
-        frond.position.set(Math.cos(a) * 1.3 * s, 9.7 * s, Math.sin(a) * 1.3 * s);
-        frond.rotation.z = -Math.cos(a) * 1.15;
-        frond.rotation.x = Math.sin(a) * 1.15;
-        tg.add(frond);
+      // Slightly curved Bihar Taar / Date Palm with ringed bark segments
+      const segs = 5;
+      const leanX = Math.sin(ti * 1.7) * 0.65 * s;
+      const leanZ = Math.cos(ti * 2.3) * 0.45 * s;
+      let curX = 0;
+      let curZ = 0;
+      const hSeg = (10.4 * s) / segs;
+      for (let i = 0; i < segs; i++) {
+        const f = i / segs;
+        const rBot = (0.34 - f * 0.14) * s;
+        const rTop = (0.34 - ((i + 1) / segs) * 0.14) * s;
+        const segMesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, hSeg + 0.15 * s, 8), trunkMat);
+        segMesh.position.set(curX + (leanX / segs) * 0.5, (i + 0.5) * hSeg, curZ + (leanZ / segs) * 0.5);
+        segMesh.rotation.z = -(leanX / (10.4 * s)) * 0.8;
+        segMesh.rotation.x = (leanZ / (10.4 * s)) * 0.8;
+        segMesh.castShadow = i < 3;
+        tg.add(segMesh);
+        curX += leanX / segs;
+        curZ += leanZ / segs;
+      }
+      // Crown radiating drooping fronds
+      const crownY = 10.2 * s;
+      for (let f = 0; f < 9; f++) {
+        const a = (f / 9) * Math.PI * 2 + (ti % 3) * 0.3;
+        const frondPivot = new THREE.Group();
+        frondPivot.position.set(curX, crownY, curZ);
+        frondPivot.rotation.y = a;
+        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.48 * s, 3.8 * s, 4), f % 2 === 0 ? leafMid : leafDark);
+        blade.position.set(0, 0.3 * s, 1.75 * s);
+        blade.rotation.x = 1.24 + (f % 3) * 0.14;
+        blade.scale.set(1.0, 1.0, 0.28);
+        frondPivot.add(blade);
+        if (f < 5) {
+          tg.add(frondPivot);
+        } else {
+          fineGroup.add(frondPivot);
+        }
       }
     } else if (t.kind === 'bamboo') {
-      for (let b = 0; b < 5; b++) {
-        const bx = Math.cos(b * 1.3) * 0.55 * s;
-        const bz = Math.sin(b * 1.3) * 0.55 * s;
-        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * s, 0.12 * s, 6.8 * s, 5), bambooMat);
-        stalk.position.set(bx, 3.4 * s, bz);
+      // Leaning clustered Bamboo grove with node rings
+      for (let b = 0; b < 6; b++) {
+        const ang = b * 1.05 + ti * 0.4;
+        const bx = Math.cos(ang) * 0.58 * s;
+        const bz = Math.sin(ang) * 0.58 * s;
+        const bh = (6.6 + (b % 3) * 1.1) * s;
+        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.065 * s, 0.115 * s, bh, 6), bambooMat);
+        stalk.position.set(bx, bh * 0.5, bz);
+        stalk.rotation.z = -Math.cos(ang) * 0.08;
+        stalk.rotation.x = Math.sin(ang) * 0.08;
         tg.add(stalk);
-        const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1 * s, 0), leafBright);
-        tuft.position.set(bx * 1.4, 7.0 * s, bz * 1.4);
+        const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05 * s, 0), b % 2 === 0 ? leafBright : leafMid);
+        tuft.position.set(bx * 1.6, bh * 0.96, bz * 1.6);
+        tuft.scale.set(1.2, 0.72, 1.2);
         tg.add(tuft);
+        if (b < 3) {
+          for (let n = 1; n <= 3; n++) {
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.095 * s, 0.015 * s, 4, 6), bambooNodeMat);
+            ring.rotation.x = Math.PI / 2;
+            ring.position.set(bx, (bh * n) / 4, bz);
+            fineGroup.add(ring);
+          }
+        }
       }
     } else {
-      const th = (t.kind === 'banyan' || t.kind === 'peepal' ? 4.4 : 3.6) * s;
-      const tr = (t.kind === 'banyan' || t.kind === 'peepal' ? 0.65 : 0.36) * s;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(tr * 0.72, tr, th, 8), trunkMat);
+      const isGiant = t.kind === 'banyan' || t.kind === 'peepal';
+      const th = (isGiant ? 4.5 : 3.7) * s;
+      const tr = (isGiant ? 0.68 : 0.38) * s;
+      // Gnarled tapered trunk
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(tr * 0.62, tr * 1.18, th, 9), trunkMat);
       trunk.position.y = th / 2;
       trunk.castShadow = true;
+      trunk.receiveShadow = true;
       tg.add(trunk);
-      const canopyCount = t.kind === 'banyan' ? 5 : 3;
+
+      // Flared base root buttresses (LOD fine detail)
+      const rootCount = isGiant ? 4 : 3;
+      for (let r = 0; r < rootCount; r++) {
+        const ra = (r / rootCount) * Math.PI * 2 + ti * 0.6;
+        const buttress = new THREE.Mesh(new THREE.CylinderGeometry(tr * 0.16, tr * 0.34, 1.25 * s, 5), trunkMat);
+        buttress.position.set(Math.cos(ra) * tr * 0.78, 0.42 * s, Math.sin(ra) * tr * 0.78);
+        buttress.rotation.z = -Math.cos(ra) * 0.52;
+        buttress.rotation.x = Math.sin(ra) * 0.52;
+        fineGroup.add(buttress);
+      }
+
+      // Spreading angled primary branches
+      const brCount = isGiant ? 4 : 3;
+      for (let b = 0; b < brCount; b++) {
+        const ba = (b / brCount) * Math.PI * 2 + ti * 0.9;
+        const blen = (isGiant ? 2.9 : 2.1) * s;
+        const br = new THREE.Mesh(new THREE.CylinderGeometry(tr * 0.18, tr * 0.34, blen, 6), trunkMat);
+        br.position.set(Math.cos(ba) * blen * 0.34, th * 0.86 + blen * 0.25, Math.sin(ba) * blen * 0.34);
+        br.rotation.z = -Math.cos(ba) * 0.88;
+        br.rotation.x = Math.sin(ba) * 0.88;
+        fineGroup.add(br);
+
+        // Banyan hanging aerial roots (iconic rural Bihar landmark touch!)
+        if (t.kind === 'banyan') {
+          const ar = new THREE.Mesh(new THREE.CylinderGeometry(0.045 * s, 0.055 * s, th * 0.95, 5), aerialRootMat);
+          ar.position.set(Math.cos(ba) * 2.0 * s, th * 0.48, Math.sin(ba) * 2.0 * s);
+          fineGroup.add(ar);
+        }
+      }
+
+      // Rich irregular multi-layer foliage crown (dark underside + mid core + sunlit bright tops!)
+      const canopyCount = t.kind === 'banyan' ? 7 : isGiant ? 5 : 4;
       for (let c = 0; c < canopyCount; c++) {
-        const ang = (c / canopyCount) * Math.PI * 2;
-        const rad = c === 0 ? 0 : 1.8 * s;
-        const cr = (c === 0 ? 3.2 : 2.3) * s;
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(cr, 1), c % 3 === 0 ? leafDark : c % 3 === 1 ? leafMid : leafBright);
-        puff.position.set(Math.cos(ang) * rad, th + (c === 0 ? 1.7 : 0.9) * s, Math.sin(ang) * rad);
-        puff.scale.y = 0.72;
-        puff.castShadow = true;
+        const ang = (c / canopyCount) * Math.PI * 2 + ti * 0.5;
+        const rad = c === 0 ? 0 : (isGiant ? 2.05 : 1.38) * s;
+        const cr = (c === 0 ? (isGiant ? 3.2 : 2.45) : (isGiant ? 2.3 : 1.75)) * s;
+        const mat = c === 0 ? leafBright : c % 3 === 1 ? leafDark : c % 3 === 2 ? leafMid : leafWarm;
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(cr, 1), mat);
+        puff.position.set(
+          Math.cos(ang) * rad,
+          th + (c === 0 ? 2.05 : 0.72 + (c % 2) * 0.55) * s,
+          Math.sin(ang) * rad,
+        );
+        puff.scale.set(1.0 + (c % 2) * 0.14, 0.66 + (c % 3) * 0.06, 1.0);
+        puff.rotation.y = ang;
+        puff.castShadow = c < 2;
+        puff.receiveShadow = true;
         tg.add(puff);
       }
     }
+    lodItems.push({ obj: fineGroup, x: t.x, z: t.z, rangeMult: 1.0 });
     root.add(tg);
+  }
+
+  // Lush Instanced Swaying Grass Tufts & Roadside Wild Shrubs (distance-culled via LOD!)
+  const grassTuftGeo = new THREE.ConeGeometry(0.14, 0.52, 4);
+  grassTuftGeo.translate(0, 0.24, 0);
+  const grassTuftMat = new THREE.MeshStandardMaterial({ color: '#4d7c2b', roughness: 0.92 });
+  const maxGrass = 1350;
+  const grassInst = new THREE.InstancedMesh(grassTuftGeo, grassTuftMat, maxGrass);
+  const shrubGeo = new THREE.DodecahedronGeometry(0.75, 0);
+  const shrubMat = new THREE.MeshStandardMaterial({ color: '#3b6a2c', roughness: 0.9 });
+  const maxShrubs = 160;
+  const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubMat, maxShrubs);
+  const dummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
+  let gIdx = 0;
+  let sIdx = 0;
+  let randSeed = 44261;
+  const sRand = () => {
+    randSeed = (randSeed * 1664525 + 1013904223) >>> 0;
+    return randSeed / 4294967296;
+  };
+  for (let attempt = 0; attempt < 4200 && gIdx < maxGrass; attempt++) {
+    const gx = (sRand() - 0.5) * 440;
+    const gz = (sRand() - 0.5) * 440;
+    if (world.isOnRoad(gx, gz)) continue;
+    // Skip Pokhar water oval & player home pad
+    const pdx = (gx - POKHAR_CENTER.x) / (POKHAR_CENTER.rx + 0.5);
+    const pdz = (gz - POKHAR_CENTER.z) / (POKHAR_CENTER.rz + 0.5);
+    if (pdx * pdx + pdz * pdz < 1.02) continue;
+    if (Math.abs(gx - PLAYER_HOME_POS.x) < 6.5 && Math.abs(gz - PLAYER_HOME_POS.z) < 5.5) continue;
+    let inHouse = false;
+    for (let hi = 0; hi < world.houses.length; hi++) {
+      const h = world.houses[hi];
+      if (Math.abs(gx - h.x) < h.w * 0.6 && Math.abs(gz - h.z) < h.d * 0.6) {
+        inHouse = true;
+        break;
+      }
+    }
+    if (inHouse) continue;
+
+    const sc = 0.72 + sRand() * 0.95;
+    dummy.position.set(gx, 0, gz);
+    dummy.rotation.set((sRand() - 0.5) * 0.25, sRand() * Math.PI * 2, (sRand() - 0.5) * 0.25);
+    dummy.scale.set(sc * 1.1, sc, sc * 1.1);
+    dummy.updateMatrix();
+    grassInst.setMatrixAt(gIdx, dummy.matrix);
+    // Natural tint mix: fresh green, sun-kissed lime, tiny hint of Bihar dry gold grass
+    cTmp.setHex(gIdx % 7 === 0 ? 0x7c8e38 : gIdx % 3 === 0 ? 0x5d8d31 : 0x3f6e27);
+    grassInst.setColorAt(gIdx, cTmp);
+    gIdx++;
+
+    if (sIdx < maxShrubs && sRand() < 0.14 && Math.hypot(gx, gz) > 16) {
+      const ssc = 0.65 + sRand() * 0.75;
+      dummy.position.set(gx + 0.5, 0.35 * ssc, gz + 0.5);
+      dummy.rotation.set(0, sRand() * Math.PI * 2, 0);
+      dummy.scale.set(ssc * 1.25, ssc * 0.75, ssc);
+      dummy.updateMatrix();
+      shrubInst.setMatrixAt(sIdx, dummy.matrix);
+      cTmp.setHex(sIdx % 3 === 0 ? 0x315c26 : sIdx % 3 === 1 ? 0x457532 : 0x538438);
+      shrubInst.setColorAt(sIdx, cTmp);
+      sIdx++;
+    }
+  }
+  grassInst.count = gIdx;
+  grassInst.instanceMatrix.needsUpdate = true;
+  if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+  shrubInst.count = sIdx;
+  shrubInst.instanceMatrix.needsUpdate = true;
+  if (shrubInst.instanceColor) shrubInst.instanceColor.needsUpdate = true;
+  root.add(grassInst, shrubInst);
+
+  // Golden Bhusa (haystack) mounds near khet field edges — classic Arwal Bihar village sight!
+  const hayMat = new THREE.MeshStandardMaterial({ color: '#c9a64c', roughness: 0.96 });
+  for (const [hx, hz, hs] of [
+    [-112, 34, 1.3],
+    [-132, 92, 1.6],
+    [142, 46, 1.4],
+    [164, -22, 1.2],
+  ]) {
+    const mound = new THREE.Mesh(new THREE.ConeGeometry(2.6 * hs, 2.8 * hs, 10), hayMat);
+    mound.position.set(hx, 1.3 * hs, hz);
+    mound.castShadow = true;
+    mound.receiveShadow = true;
+    root.add(mound);
+    lodItems.push({ obj: mound, x: hx, z: hz, rangeMult: 1.5 });
   }
 
   // Handpumps
@@ -689,7 +872,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   // 4 Drivable BR-56 Vehicle Meshes!
   const vehicleMeshes = new Map<string, THREE.Group>();
   for (const v of world.vehicles) {
-    const vm = buildVehicleMesh(v);
+    const vm = buildVehicleMesh(v, tex.headlightGlowMap);
     vm.position.set(v.x, 0, v.z);
     vm.rotation.y = v.yaw;
     root.add(vm);
@@ -829,6 +1012,18 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   impactRing.position.y = 0.15;
   root.add(impactRing);
 
+  const updateLOD = (px: number, pz: number, maxDist: number, showGrass: boolean): void => {
+    grassInst.visible = showGrass;
+    shrubInst.visible = showGrass;
+    for (let i = 0; i < lodItems.length; i++) {
+      const it = lodItems[i];
+      const limit = maxDist * it.rangeMult;
+      const dx = it.x - px;
+      const dz = it.z - pz;
+      it.obj.visible = dx * dx + dz * dz <= limit * limit;
+    }
+  };
+
   return {
     root,
     waterUniforms,
@@ -858,6 +1053,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     impactRing,
     updateHouseLevel,
     updatePlots,
+    updateLOD,
   };
 }
 
@@ -935,6 +1131,16 @@ function buildHouseMesh(h: HouseDef, ctx: HouseBuildCtx): THREE.Group {
     const slab = new THREE.Mesh(new THREE.BoxGeometry(h.w + 0.35, 0.22, h.d + 0.35), ctx.concreteMat);
     slab.position.y = topY + 0.08;
     g.add(slab);
+    // Authentic low brick parapet rim common on Arwal / Bihar pukka homes
+    const parF = new THREE.Mesh(new THREE.BoxGeometry(h.w + 0.35, 0.55, 0.16), ctx.brickMat);
+    parF.position.set(0, topY + 0.45, h.d / 2 + 0.08);
+    const parB = parF.clone();
+    parB.position.z = -h.d / 2 - 0.08;
+    const parL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.55, h.d + 0.18), ctx.brickMat);
+    parL.position.set(-h.w / 2 - 0.08, topY + 0.45, 0);
+    const parR = parL.clone();
+    parR.position.x = h.w / 2 + 0.08;
+    g.add(parF, parB, parL, parR);
   }
 
   if (h.style === 'dukan_front') {
@@ -1092,6 +1298,12 @@ function buildLandmark(lm: LandmarkDef, tex: TextureBundle, ctx: LmCtx): { group
     const shed = new THREE.Mesh(new THREE.BoxGeometry(lm.w + 1.0, 0.14, 3.8), ctx.tinMat);
     shed.position.set(0, 3.1, -lm.d / 2 - 1.5);
     shed.rotation.x = -0.18;
+    // Bamboo awning support posts
+    for (const px of [-lm.w * 0.48, -lm.w * 0.12, lm.w * 0.12, lm.w * 0.48]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 2.85, 6), ctx.woodMat);
+      post.position.set(px, 1.42, -lm.d / 2 - 3.1);
+      g.add(post);
+    }
     const s1 = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 1.25), new THREE.MeshStandardMaterial({ map: tex.signs.chai, roughness: 0.5 }));
     s1.position.set(-4.0, 3.55, -lm.d / 2 - 0.06);
     s1.rotation.y = Math.PI;
@@ -1100,7 +1312,29 @@ function buildLandmark(lm: LandmarkDef, tex: TextureBundle, ctx: LmCtx): { group
     s2.rotation.y = Math.PI;
     const counter = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.95, 1.1), ctx.woodMat);
     counter.position.set(-4.0, 0.48, -lm.d / 2 - 0.9);
-    g.add(body, shed, s1, s2, counter);
+    // Steel chai kettle + glass biscuit jars + wooden customer bench!
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#cfd8dc', roughness: 0.25, metalness: 0.85 });
+    const kettle = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), steelMat);
+    kettle.position.set(-4.6, 1.18, -lm.d / 2 - 0.85);
+    const jarMat = new THREE.MeshStandardMaterial({ color: '#f5deb3', transparent: true, opacity: 0.8, roughness: 0.2 });
+    const jar1 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 8), jarMat);
+    jar1.position.set(-2.9, 1.12, -lm.d / 2 - 0.85);
+    const jar2 = jar1.clone();
+    jar2.position.x = -2.45;
+    const benchSeat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.09, 0.45), ctx.woodMat);
+    benchSeat.position.set(-4.0, 0.48, -lm.d / 2 - 2.65);
+    const bLeg1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.46, 0.42), ctx.woodMat);
+    bLeg1.position.set(-5.0, 0.23, -lm.d / 2 - 2.65);
+    const bLeg2 = bLeg1.clone();
+    bLeg2.position.x = -3.0;
+    // Burlap ration sacks outside Kirana side!
+    const sackMat = new THREE.MeshStandardMaterial({ color: '#a8895c', roughness: 0.95 });
+    for (const [sx, sz, sh] of [[3.2, -lm.d / 2 - 1.2, 0.72], [4.1, -lm.d / 2 - 1.15, 0.65], [3.65, -lm.d / 2 - 1.85, 0.58]]) {
+      const sack = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, sh, 8), sackMat);
+      sack.position.set(sx, sh / 2, sz);
+      g.add(sack);
+    }
+    g.add(body, shed, s1, s2, counter, kettle, jar1, jar2, benchSeat, bLeg1, bLeg2);
   } else if (lm.kind === 'my_dukan') {
     const body = new THREE.Mesh(new THREE.BoxGeometry(lm.w, lm.h, lm.d), new THREE.MeshStandardMaterial({ color: '#e3bb88', roughness: 0.85 }));
     body.position.y = lm.h / 2;
@@ -1114,7 +1348,12 @@ function buildLandmark(lm: LandmarkDef, tex: TextureBundle, ctx: LmCtx): { group
     sign.position.set(0, 3.55, lm.d / 2 + 0.08);
     special = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.45, 0.16), new THREE.MeshBasicMaterial({ color: '#e03e2d' }));
     special.position.set(3.1, 2.5, lm.d / 2 + 0.2);
-    g.add(body, shutter, awning, sign, special);
+    // Wooden crate + terracotta matka beside Apni Dukan entrance
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.58, 0.65), ctx.woodMat);
+    crate.position.set(-2.9, 0.29, lm.d / 2 + 0.72);
+    const matka = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), new THREE.MeshStandardMaterial({ color: '#a84f2b', roughness: 0.82 }));
+    matka.position.set(2.9, 0.28, lm.d / 2 + 0.78);
+    g.add(body, shutter, awning, sign, special, crate, matka);
   } else if (lm.kind === 'petrol') {
     const office = new THREE.Mesh(new THREE.BoxGeometry(lm.w * 0.96, 3.6, lm.d * 0.36), new THREE.MeshStandardMaterial({ color: '#f3f4f6', roughness: 0.72 }));
     office.position.set(0, 1.8, -lm.d * 0.3);
@@ -1217,7 +1456,7 @@ function createPlateTexture(text: string, bg = '#facc15', fg = '#111827'): THREE
   return t;
 }
 
-export function buildVehicleMesh(v: VehicleDef): THREE.Group {
+export function buildVehicleMesh(v: VehicleDef, headlightGlowMap?: THREE.Texture): THREE.Group {
   const g = new THREE.Group();
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x161618, roughness: 0.92, metalness: 0.05 });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.88 });
@@ -1253,21 +1492,49 @@ export function buildVehicleMesh(v: VehicleDef): THREE.Group {
     const lens = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), headMat);
     lens.position.set(0, y, z + 0.02);
     lens.name = 'headlight_lens';
+    // Soft feathered headlight cone (gradient fades cleanly to 0 at far edge so zero hard diagonal cutoff!)
+    const beamCanvas = document.createElement('canvas');
+    beamCanvas.width = 16;
+    beamCanvas.height = 128;
+    const bctx = beamCanvas.getContext('2d')!;
+    const bg = bctx.createLinearGradient(0, 0, 0, 128);
+    bg.addColorStop(0, 'rgba(255,255,255,0.95)');
+    bg.addColorStop(0.35, 'rgba(255,255,255,0.42)');
+    bg.addColorStop(0.8, 'rgba(255,255,255,0.08)');
+    bg.addColorStop(1, 'rgba(255,255,255,0)');
+    bctx.fillStyle = bg;
+    bctx.fillRect(0, 0, 16, 128);
+    const beamAlpha = new THREE.CanvasTexture(beamCanvas);
+
     // Tilted gently downward so beam touches the pakki road ahead instead of floating flat in mid-air!
     const beam = new THREE.Mesh(
-      new THREE.ConeGeometry(wide, len, 14, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffeeb3, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }),
+      new THREE.ConeGeometry(wide, len, 18, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffeeb3,
+        alphaMap: beamAlpha,
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
     );
     beam.rotation.x = -Math.PI / 2 + 0.13;
     beam.position.set(0, y - 0.42, z + len * 0.48);
     beam.name = 'headlight_beam';
-    // Soft warm light splash right on the road surface ahead
+    // Soft feathered warm light splash right on the road surface ahead
     const glow = new THREE.Mesh(
-      new THREE.CircleGeometry(wide * 1.15, 16),
-      new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.22, depthWrite: false }),
+      new THREE.PlaneGeometry(wide * 2.8, len * 1.15),
+      new THREE.MeshBasicMaterial({
+        map: headlightGlowMap,
+        color: 0xfff3b8,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
     );
     glow.rotation.x = -Math.PI / 2;
-    glow.scale.set(1.0, 2.2, 1.0);
     glow.position.set(0, 0.09, z + len * 0.56);
     glow.name = 'headlight_glow';
     g.add(bezel, lens, beam, glow);

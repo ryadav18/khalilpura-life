@@ -49,9 +49,10 @@ export function createSkyDome(): { mesh: THREE.Mesh; uniforms: Record<string, TH
       float fbm(vec2 p) {
         float v = 0.0;
         float a = 0.5;
+        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
         for (int i = 0; i < 4; i++) {
           v += a * noise(p);
-          p *= 2.05;
+          p = rot * p * 2.04;
           a *= 0.5;
         }
         return v;
@@ -60,40 +61,64 @@ export function createSkyDome(): { mesh: THREE.Mesh; uniforms: Record<string, TH
       void main() {
         vec3 dir = normalize(vWorldPos);
         float h = clamp(dir.y, 0.0, 1.0);
-        vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.58));
+        vec3 sDir = normalize(uSunDir);
+        float sunDot = max(dot(dir, sDir), 0.0);
 
-        // Sun glow & disk
-        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        float sunGlow = pow(sunDot, 12.0) * (1.0 - uNightAmount * 0.9) * (1.0 - uCloudCover * 0.65);
-        float sunDisk = smoothstep(0.9965, 0.9988, sunDot) * (1.0 - uNightAmount) * (1.0 - uCloudCover * 0.85);
-        col += vec3(1.0, 0.72, 0.36) * sunGlow * 0.65;
-        col += vec3(1.0, 0.95, 0.82) * sunDisk * 2.2;
+        // Rayleigh-inspired vertical sky gradient + subtle warm horizon haze band
+        vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.52));
+        float horizonGlow = exp(-h * 7.5) * (0.28 + 0.42 * pow(sunDot, 2.0)) * (1.0 - uNightAmount * 0.85);
+        col += vec3(1.0, 0.72, 0.42) * horizonGlow * 0.35;
+
+        // Sun glow, Mie scattering halo & crisp solar disk
+        float sunGlow = pow(sunDot, 10.0) * (1.0 - uNightAmount * 0.9) * (1.0 - uCloudCover * 0.6);
+        float sunMie = pow(sunDot, 42.0) * (1.0 - uNightAmount * 0.92) * (1.0 - uCloudCover * 0.7);
+        float sunDisk = smoothstep(0.9968, 0.9989, sunDot) * (1.0 - uNightAmount) * (1.0 - uCloudCover * 0.85);
+        col += vec3(1.0, 0.68, 0.32) * sunGlow * 0.55;
+        col += vec3(1.0, 0.88, 0.62) * sunMie * 0.65;
+        col += vec3(1.0, 0.96, 0.86) * sunDisk * 2.3;
 
         // Moon opposite sun
-        vec3 moonDir = -normalize(uSunDir);
+        vec3 moonDir = -sDir;
         float moonDot = max(dot(dir, moonDir), 0.0);
         float moonDisk = smoothstep(0.9972, 0.9986, moonDot) * uNightAmount * (1.0 - uCloudCover * 0.7);
-        float moonHalo = pow(moonDot, 24.0) * uNightAmount * 0.35;
-        col += vec3(0.75, 0.86, 1.0) * moonHalo + vec3(0.92, 0.96, 1.0) * moonDisk * 1.3;
+        float moonHalo = pow(moonDot, 20.0) * uNightAmount * 0.38;
+        col += vec3(0.75, 0.86, 1.0) * moonHalo + vec3(0.94, 0.97, 1.0) * moonDisk * 1.35;
 
-        // Drifting layered clouds
-        if (dir.y > 0.03) {
-          vec2 uv = dir.xz / (dir.y + 0.18) * 1.8 + vec2(uTime * 0.012, uTime * 0.005);
-          float c = fbm(uv);
-          float cloudMask = smoothstep(0.68 - uCloudCover * 0.45, 0.90 - uCloudCover * 0.25, c);
-          vec3 cloudCol = mix(vec3(0.96, 0.94, 0.90), vec3(0.42, 0.46, 0.52), uCloudCover * 0.75);
-          cloudCol = mix(cloudCol, vec3(0.14, 0.18, 0.26), uNightAmount * 0.85);
-          cloudCol += vec3(1.0, 0.65, 0.35) * pow(sunDot, 4.0) * 0.35 * (1.0 - uNightAmount);
-          col = mix(col, cloudCol, cloudMask * smoothstep(0.03, 0.25, dir.y) * 0.82);
+        // Multi-layered clouds: high wispy cirrus + puffy lower cumulus with silver-lining!
+        if (dir.y > 0.025) {
+          float horizonFade = smoothstep(0.025, 0.24, dir.y);
+          // High cirrus streaks
+          vec2 uvHigh = dir.xz / (dir.y + 0.26) * 1.45 + vec2(uTime * 0.006, -uTime * 0.002);
+          float cirrus = fbm(uvHigh * vec2(1.0, 2.2));
+          float cirrusMask = smoothstep(0.58 - uCloudCover * 0.22, 0.88, cirrus) * (1.0 - uNightAmount * 0.6);
+          vec3 cirrusCol = mix(vec3(0.97, 0.96, 0.95), vec3(1.0, 0.76, 0.54), pow(sunDot, 3.0) * 0.65);
+          col = mix(col, cirrusCol, cirrusMask * horizonFade * 0.34);
+
+          // Lower cumulus layer with warm sunlit top / cool shadowed underside
+          vec2 uvLow = dir.xz / (dir.y + 0.17) * 1.9 + vec2(uTime * 0.013, uTime * 0.005);
+          float c1 = fbm(uvLow);
+          float cLight = fbm(uvLow + sDir.xz * 0.08);
+          float density = smoothstep(0.66 - uCloudCover * 0.44, 0.90 - uCloudCover * 0.24, c1);
+          float lit = clamp((c1 - cLight) * 2.8 + 0.62, 0.15, 1.0);
+          vec3 baseDark = mix(vec3(0.64, 0.70, 0.78), vec3(0.32, 0.37, 0.44), uCloudCover * 0.8);
+          vec3 baseBright = mix(vec3(0.99, 0.97, 0.93), vec3(0.56, 0.60, 0.66), uCloudCover * 0.62);
+          vec3 cloudCol = mix(baseDark, baseBright, lit);
+          // Warm sunrise/sunset golden silver-lining
+          float rim = pow(sunDot, 3.5) * (1.0 - uNightAmount);
+          cloudCol += vec3(1.0, 0.62, 0.32) * rim * 0.45 * (1.15 - density * 0.4);
+          cloudCol = mix(cloudCol, vec3(0.11, 0.15, 0.24), uNightAmount * 0.86);
+          col = mix(col, cloudCol, density * horizonFade * 0.86);
         }
 
-        // Twinkling stars at night
-        if (uNightAmount > 0.05 && dir.y > 0.08) {
-          vec2 starUv = floor(dir.xz / (dir.y + 0.12) * 130.0);
+        // Twinkling stars & faint Milky Way glow at night
+        if (uNightAmount > 0.05 && dir.y > 0.06) {
+          float milky = exp(-pow(abs(dir.x * 0.6 + dir.z * 0.8), 2.0) * 14.0) * smoothstep(0.1, 0.7, dir.y);
+          col += vec3(0.14, 0.18, 0.28) * milky * uNightAmount * (1.0 - uCloudCover * 0.9) * 0.55;
+          vec2 starUv = floor(dir.xz / (dir.y + 0.12) * 145.0);
           float s = hash(starUv);
-          if (s > 0.994) {
-            float twinkle = 0.6 + 0.4 * sin(uTime * 3.0 + s * 100.0);
-            col += vec3(0.92, 0.95, 1.0) * twinkle * uNightAmount * (1.0 - uCloudCover * 0.85) * smoothstep(0.08, 0.35, dir.y);
+          if (s > 0.9935) {
+            float twinkle = 0.55 + 0.45 * sin(uTime * 2.8 + s * 110.0);
+            col += vec3(0.93, 0.96, 1.0) * twinkle * uNightAmount * (1.0 - uCloudCover * 0.88) * smoothstep(0.06, 0.32, dir.y);
           }
         }
 
@@ -102,7 +127,8 @@ export function createSkyDome(): { mesh: THREE.Mesh; uniforms: Record<string, TH
     `,
   });
 
-  const geo = new THREE.SphereGeometry(390, 28, 18);
+  // Enlarged radius (540m) cleanly encloses the entire 640x640 village corner diagonal (452m)!
+  const geo = new THREE.SphereGeometry(540, 32, 20);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   return { mesh, uniforms };
@@ -200,9 +226,9 @@ export function createPokharWater(rx: number, rz: number): {
         vec3 glintCol = uNightAmount > 0.5 ? vec3(0.68, 0.8, 1.0) * 0.85 : vec3(1.0, 0.9, 0.65) * 1.35;
         col += glintCol * spec;
 
-        // Warm ghat diya reflection shimmer at dusk/night
-        float ghatDist = length(vWorldPos.xz - vec2(58.0, -32.0));
-        float lampRefl = exp(-ghatDist * 0.09) * uNightAmount * (0.55 + 0.2 * sin(uTime * 4.0));
+        // Warm ghat diya reflection shimmer at dusk/night (aligned with expanded POKHAR_CENTER ghat at 60, -38!)
+        float ghatDist = length(vWorldPos.xz - vec2(60.0, -38.0));
+        float lampRefl = exp(-ghatDist * 0.085) * uNightAmount * (0.55 + 0.2 * sin(uTime * 4.0));
         col += vec3(1.0, 0.68, 0.26) * lampRefl * 0.55;
 
         col += vec3(0.85, 0.92, 0.98) * ripple;

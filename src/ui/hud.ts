@@ -67,10 +67,10 @@ export class VillageHUD {
         <div class="title-bg" style="background-image:url('./splash.jpg')"></div>
         <div class="title-scrim"></div>
         <div class="title-card">
-          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v4.0.0</div>
+          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v5.0.0</div>
           <h1>Khalilpura: <span>Zindagi</span></h1>
           <p class="title-sub">
-            Open-World Realism Update — <b>640m Wide Village</b>, <b>Smooth → Ultra Extreme Graphics</b>, <b>Up to 120 FPS & 5 Colors</b>, <b>Dedicated Driving Panel & Boost</b>, <b>Laat / Mukka / Lathi Combat</b> & <b>Custom Buttons!</b>
+            Realistic Bihar Village Simulator — <b>Sculpted Character & Smooth Gait</b>, <b>640m Wide Village with LOD</b>, <b>Multi-Layer Sky & Golden Lighting</b>, <b>Branching Trees & Ambience</b>, <b>Up to 120 FPS</b> & <b>Custom Controls!</b>
           </p>
           <div class="title-name-row">
             <label for="player-name-input">Aapka Naam</label>
@@ -827,9 +827,9 @@ export class VillageHUD {
       wpPill.style.display = 'none';
     }
 
-    // Toast (suppressed during Story Cut-In)
+    // Toast (suppressed during Story Cut-In and active Dialogue)
     const toastEl = this.root.querySelector('#hud-toast') as HTMLElement;
-    if (snap.toast && !snap.storyCutIn) {
+    if (snap.toast && !snap.storyCutIn && !snap.activeDialogue) {
       toastEl.style.display = 'block';
       toastEl.textContent = snap.toast.text;
       toastEl.className = `hud-toast tone-${snap.toast.tone}`;
@@ -926,7 +926,7 @@ export class VillageHUD {
 
     if (this.minimapCanvas) this.drawMap(this.minimapCanvas, snap, 128, false);
 
-    const sKey = `${snap.settings.graphicsMode}_${snap.settings.fpsMode}_${snap.settings.colorMode}_${snap.settings.driveMode}_${snap.settings.steerSensitivity}_${snap.settings.headlightMode}_${this.settingsTab}`;
+    const sKey = `${snap.settings.graphicsMode}_${snap.settings.fpsMode}_${snap.settings.colorMode}_${snap.settings.driveMode}_${snap.settings.steerSensitivity}_${snap.settings.cameraSensitivity}_${snap.settings.headlightMode}_${this.settingsTab}`;
     const modalKey = `${snap.paused}_${snap.shopMode}_${snap.rupees}_${snap.dukanStock}_${snap.dukanOpen}_${snap.married}_${snap.childrenCount}_${snap.houseLevel}_${snap.weather}_${snap.timeSpeed}_${snap.autoWeather}_${snap.timePhase}_${snap.missionsDone}_${snap.level}_${sKey}`;
     if (modalKey !== this.lastModalKey) {
       this.lastModalKey = modalKey;
@@ -969,7 +969,7 @@ export class VillageHUD {
     if (snap.paused) {
       backdrop.style.display = 'flex';
       card.innerHTML = `
-        <div class="modal-head"><h2>Khalilpura v4.0.0 — Paused</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="modal-head"><h2>Khalilpura v5.0.0 — Paused</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
         <div class="modal-list">
           <button class="btn-primary" id="p-resume">Wapas Khele (Resume)</button>
           <button class="btn-secondary" id="p-settings">Graphics, FPS & Custom Buttons</button>
@@ -1048,7 +1048,9 @@ export class VillageHUD {
                  <div class="chip-grid">
                    ${hKeys.map((k) => `<button class="chip-btn ${s.headlightMode === k ? 'active' : ''}" data-hl="${k}">${k.toUpperCase()}</button>`).join('')}
                  </div>`
-              : `<div class="sec-title">Custom HUD Layout Editor</div>
+              : `<div class="sec-title">Camera Sensitivity: <b>${(s.cameraSensitivity ?? 1.0).toFixed(1)}x</b></div>
+                 <input id="rng-cam-sens" class="wide-range" type="range" min="0.5" max="1.8" step="0.1" value="${s.cameraSensitivity ?? 1.0}" />
+                 <div class="sec-title" style="margin-top:14px">Custom HUD Layout Editor</div>
                  <div class="modal-list">
                    <button class="btn-primary" id="btn-open-cust">Customize Buttons (Drag, Resize & Save)</button>
                    <button class="btn-secondary" id="btn-reset-cust">Reset Default Button Positions</button>
@@ -1057,7 +1059,7 @@ export class VillageHUD {
                  <button class="btn-secondary" style="width:100%" id="btn-test-rescue">Gaon Ki Madad (Trigger Distress Event)</button>`;
 
       card.innerHTML = `
-        <div class="modal-head"><h2>Settings • v4.0.0</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="modal-head"><h2>Settings • v5.0.0</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
         <div class="tab-bar">
           <button class="${this.settingsTab === 'graphics' ? 'active' : ''}" data-stab="graphics">Graphics</button>
           <button class="${this.settingsTab === 'fps' ? 'active' : ''}" data-stab="fps">FPS & Color</button>
@@ -1090,6 +1092,9 @@ export class VillageHUD {
       );
       card.querySelector('#rng-sens')?.addEventListener('input', (e) => {
         this.engine.updateSettings({ steerSensitivity: Number((e.target as HTMLInputElement).value) });
+      });
+      card.querySelector('#rng-cam-sens')?.addEventListener('input', (e) => {
+        this.engine.updateSettings({ cameraSensitivity: Number((e.target as HTMLInputElement).value) });
       });
       card.querySelector('#btn-open-cust')?.addEventListener('click', () => this.enterLayoutEditor());
       card.querySelector('#btn-reset-cust')?.addEventListener('click', () => this.engine.resetButtonLayout());
