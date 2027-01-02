@@ -1115,4 +1115,23 @@ export class VillageAudio {
     osc.start(now);
     osc.stop(now + 0.11);
   }
+
+  public playSwimSplash(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuf || this.muted || this.ctx.state !== 'running') return;
+    const out = this.sfxGain ?? this.masterGain;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(480 + Math.random() * 260, now);
+    bp.Q.value = 1.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.075, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    src.connect(bp).connect(g).connect(out);
+    src.start(now);
+    src.stop(now + 0.36);
+  }
 }

@@ -937,39 +937,58 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   buildBatch(new THREE.CylinderGeometry(0.18 / 0.28, 0.34 / 0.28, 1, 6), trunkMat, branches, false, true);
   buildBatch(new THREE.CylinderGeometry(0.16 / 0.28, 0.34 / 0.28, 1, 5), trunkMat, buttresses, false, true);
   buildBatch(new THREE.CylinderGeometry(0.9, 1.1, 1, 5), aerialRootMat, aerialRoots, false, false);
-  buildBatch(makeCrossedQuads(3, 1.0, 0.85, false, 0.22), leafCardMat, leafCards, true, true);
+  // Skip alphaTest fragment discard in shadow pass (massive Android GPU speedup!) & use soft ground canopy discs instead!
+  buildBatch(makeCrossedQuads(3, 1.0, 0.85, false, 0.22), leafCardMat, leafCards, false, true);
   buildBatch(new THREE.CylinderGeometry(0.88, 1.12, 1, 8), trunkMat, palmSegs, true, true);
-  buildBatch(makePalmFrondGeo(), palmFrondMat, palmFronds, true, true);
+  buildBatch(makePalmFrondGeo(), palmFrondMat, palmFronds, false, true);
   buildBatch(new THREE.CylinderGeometry(0.7, 1.18, 1, 6), bambooMat, bambooStalks, false, true);
   buildBatch(new THREE.TorusGeometry(0.85, 0.14, 4, 6), bambooNodeMat, bambooNodes, false, false);
   buildBatch(makeCrossedQuads(2, 1.0, 0.85, false, 0.2), bambooLeafMat, bambooLeaves, false, true);
 
-  // Lush Realistic Wind-Swaying Alpha-Cutout Meadow Grass & Wild Leafy Shrubs (2 draw calls total!)
-  const grassTuftGeo = makeCrossedQuads(3, 0.92, 0.72, true, 0.08);
+  // Ultra-fast soft dappled canopy shadow discs under every tree (1 draw call, zero shadow-map stall!)
+  const discEntries: MatEntry[] = [];
+  for (let ti = 0; ti < world.trees.length; ti++) {
+    const t = world.trees[ti];
+    const r = t.kind === 'banyan' ? 4.4 : t.kind === 'peepal' ? 3.5 : t.kind === 'palm' ? 2.1 : t.kind === 'bamboo' ? 2.0 : 2.9;
+    dm.position.set(t.x, 0.03, t.z);
+    dm.rotation.set(-Math.PI / 2, 0, 0);
+    dm.scale.set(r * t.scale, r * t.scale, 1);
+    pushMat(discEntries);
+  }
+  const treeDiscMat = new THREE.MeshBasicMaterial({
+    color: 0x0f1f0c,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  });
+  buildBatch(new THREE.CircleGeometry(1, 14), treeDiscMat, discEntries, false, false);
+
+  // Neat Short Cricket-Field Wind-Swaying Alpha-Cutout Turf & Wild Leafy Shrubs (2 draw calls total!)
+  const grassTuftGeo = makeCrossedQuads(3, 0.72, 0.25, true, 0.04);
   const grassTuftMat = new THREE.MeshStandardMaterial({
     map: tex.grassClumpMap,
-    alphaTest: 0.34,
+    alphaTest: 0.36,
     side: THREE.DoubleSide,
     roughness: 0.86,
     metalness: 0.0,
   });
-  applyWindSway(grassTuftMat, 'wind-grass-v1', 0.16, 'grass');
+  applyWindSway(grassTuftMat, 'wind-grass-v2', 0.055, 'grass');
 
-  const maxGrass = 2800;
+  const maxGrass = 3000;
   const grassInst = new THREE.InstancedMesh(grassTuftGeo, grassTuftMat, maxGrass);
   grassInst.receiveShadow = true;
   grassInst.castShadow = false;
   grassInst.frustumCulled = false;
 
-  const shrubGeo = makeCrossedQuads(3, 1.65, 1.25, true, 0.18);
+  const shrubGeo = makeCrossedQuads(3, 1.45, 0.95, true, 0.14);
   const shrubMat = new THREE.MeshStandardMaterial({
     map: tex.leafClusterMap,
     alphaTest: 0.38,
     side: THREE.DoubleSide,
     roughness: 0.88,
   });
-  applyWindSway(shrubMat, 'wind-shrub-v1', 0.075, 'grass');
-  const maxShrubs = 240;
+  applyWindSway(shrubMat, 'wind-shrub-v1', 0.055, 'grass');
+  const maxShrubs = 220;
   const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubMat, maxShrubs);
   shrubInst.receiveShadow = true;
   shrubInst.castShadow = false;
@@ -984,9 +1003,9 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     randSeed = (randSeed * 1664525 + 1013904223) >>> 0;
     return randSeed / 4294967296;
   };
-  for (let attempt = 0; attempt < 9500 && gIdx < maxGrass; attempt++) {
-    // Bias 40% of grass closer to village heart & roadsides so it looks extra lush!
-    const nearBias = sRand() < 0.4 ? 190 : 480;
+  for (let attempt = 0; attempt < 11000 && gIdx < maxGrass; attempt++) {
+    // Concentrate 55% of crisp short turf around the player village heart & roadsides!
+    const nearBias = sRand() < 0.55 ? 185 : 460;
     const gx = (sRand() - 0.5) * nearBias;
     const gz = (sRand() - 0.5) * nearBias;
     if (world.isOnRoad(gx, gz)) continue;
@@ -1004,14 +1023,15 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     }
     if (inHouse) continue;
 
-    const sc = 0.68 + sRand() * 0.92;
+    const sc = 0.72 + sRand() * 0.48;
     dummy.position.set(gx, 0, gz);
     dummy.rotation.set(0, sRand() * Math.PI * 2, 0);
-    dummy.scale.set(sc * (0.95 + sRand() * 0.4), sc * (0.8 + sRand() * 0.45), sc * (0.95 + sRand() * 0.4));
+    dummy.scale.set(sc * (1.0 + sRand() * 0.3), sc * (0.72 + sRand() * 0.38), sc * (1.0 + sRand() * 0.3));
     dummy.updateMatrix();
     grassInst.setMatrixAt(gIdx, dummy.matrix);
-    // Natural sunlight/moisture tint mix: rich Bihar green, lime, hint of warm golden meadow
-    cTmp.setHex(gIdx % 8 === 0 ? 0xe5e08e : gIdx % 3 === 0 ? 0xd8f5b8 : 0xffffff);
+    // Subtle cricket-outfield mowing stripe / moisture hue variation!
+    const stripe = Math.floor((gx + 320) / 14) % 2 === 0;
+    cTmp.setHex(stripe ? 0xe9fad0 : 0xcce8a8);
     grassInst.setColorAt(gIdx, cTmp);
     gIdx++;
 

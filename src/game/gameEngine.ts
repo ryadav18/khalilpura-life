@@ -125,6 +125,7 @@ export class GameEngine {
   public inputX = 0;
   public inputY = 0;
   public sprinting = false;
+  public sprintLocked = false;
   public boostPressed = false;
 
   // Game state
@@ -393,6 +394,8 @@ export class GameEngine {
     this.weatherSys.setRainCap(Math.round(g.rainCount * fxScale));
     this.weatherSys.setEffectsQuality(eq);
     this.npcs.setHeroRigCap(g.heroRigs);
+    this.player.camDist = this.settings.camDistance ?? 4.6;
+    this.player.cameraSensitivity = this.settings.cameraSensitivity ?? 1.0;
     this.audio.setVolumes(this.settings.musicVolume ?? 0.35, this.settings.ambienceVolume ?? 0.75, this.settings.sfxVolume ?? 0.85);
   }
 
@@ -841,7 +844,7 @@ export class GameEngine {
     const sens = this.settings.cameraSensitivity ?? 1.0;
     this.player.markManualCamera();
     this.player.camYaw -= deltaYaw * sens;
-    this.player.camPitch = THREE.MathUtils.clamp(this.player.camPitch + deltaPitch * sens, -0.05, 0.34);
+    this.player.camPitch = THREE.MathUtils.clamp(this.player.camPitch + deltaPitch * sens, -0.82, 1.08);
   }
 
   public setBlocking(active: boolean): void {
@@ -922,6 +925,30 @@ export class GameEngine {
   public triggerJump(): void {
     this.audio.unlock();
     this.player.jump();
+  }
+
+  public toggleCrouch(): void {
+    this.audio.unlock();
+    if (this.player.activeVehicle || this.player.isSwimming) return;
+    this.player.toggleCrouch();
+    this.audio.playActionPop();
+    this.emitHud();
+  }
+
+  public toggleProne(): void {
+    this.audio.unlock();
+    if (this.player.activeVehicle || this.player.isSwimming) return;
+    this.player.toggleProne();
+    this.audio.playActionPop();
+    this.emitHud();
+  }
+
+  public toggleSprintLock(): void {
+    this.audio.unlock();
+    this.sprintLocked = !this.sprintLocked;
+    this.audio.playActionPop();
+    this.showToast(this.sprintLocked ? 'Sprint Lock ON!' : 'Sprint Lock OFF', 'info');
+    this.emitHud();
   }
 
   // COMBAT: 3-Hit Mukka, Laat (Kick), Lathi (Danda), and Mid-Air Jump-Slam!
@@ -2305,9 +2332,9 @@ export class GameEngine {
       Math.min(1, dt * 1.8),
     );
 
-    // Smooth shadow-map refresh cadence (~28 Hz) saves ~45% GPU time at 120-144 FPS while keeping crisp shadows!
+    // Smooth shadow-map refresh cadence (~13 Hz) avoids Android GPU stalls in Ultra Extreme while keeping crisp shadows!
     this.shadowAccum += dt;
-    if (this.shadowAccum >= 0.036) {
+    if (this.shadowAccum >= 0.075) {
       this.shadowAccum = 0;
       this.renderer.shadowMap.needsUpdate = true;
     }
@@ -2600,9 +2627,16 @@ export class GameEngine {
         autoOn && this.state.timeOfDay > 18.0,
         (kind, volScale) => this.audio.playHorn(kind, volScale),
       );
-      const trafficColliders = this.traffic.agents.map((a) => ({ x: a.x, z: a.z, r: a.colliderRadius, name: a.name }));
+      const trafficColliders = this.traffic.agents.map((a) => ({
+        x: a.x,
+        z: a.z,
+        r: a.colliderRadius,
+        yaw: a.yaw,
+        kind: a.kind,
+        name: a.name,
+      }));
 
-      // Player physics + exact seating + Fuel/Condition + AI Traffic collisions!
+      // Player physics + exact seating + OBB vehicle collision + swim + stairs + crouch/prone!
       const stage = getLifeStage(this.state.ageYears);
       this.player.update(
         dt, this.elapsed, this.inputX, this.inputY, this.sprinting, stage,
@@ -2631,7 +2665,7 @@ export class GameEngine {
               this.impactRingLife = 0.75;
               this.village.impactRing.position.set(bx, 0.25, bz);
               this.addPopup('TAKKAR!', '#fb923c', bx, 2.0, bz);
-              this.showToast(`${name} se takkar! Condition check karo.`, 'warn');
+              this.showToast(`${name} se takkar! Side hokar chalo.`, 'warn');
             } else if (kind === 'npc') {
               this.npcs.dodgeNPCNear(this.player.x, this.player.z, 2.8);
               this.showToast(`${name.split(' ')[0]}: "Arre dekh ke chalo bhai!"`, 'funny');
@@ -2656,6 +2690,13 @@ export class GameEngine {
             this.audio.playEngineStall();
             this.showToast(`${veh.name} ka fuel khatam! Garage (G) se Jerrycan lo ya Bhagwati Petroleum jao!`, 'warn');
           }
+        },
+        this.settings.joySensitivity ?? 1.0,
+        this.sprintLocked,
+        this.settings.camDistance ?? 4.6,
+        () => {
+          this.audio.playSwimSplash();
+          this.spawnImpactBurst(this.player.x, 0.12, this.player.z, 0xdbeafe, 4);
         },
       );
 
@@ -2934,6 +2975,10 @@ export class GameEngine {
       muted: this.state.muted,
       speechEnabled: this.state.speechEnabled,
       fps: this.currentFps,
+      stance: this.player.stance,
+      isSwimming: this.player.isSwimming,
+      sprintLocked: this.sprintLocked,
+      trafficDots: this.traffic ? this.traffic.agents.map((a) => ({ x: a.x, z: a.z })) : [],
       playerX: this.player.x,
       playerZ: this.player.z,
       playerYaw: this.player.yaw,

@@ -43,6 +43,9 @@ export type CustomizableBtnId =
   | 'punch'
   | 'kick'
   | 'block'
+  | 'crouch'
+  | 'prone'
+  | 'sprint_lock'
   | 'ride'
   | 'horn'
   | 'jump'
@@ -69,6 +72,8 @@ export interface GameSettings {
   driveMode: DriveControlMode;
   steerSensitivity: number;
   cameraSensitivity: number;
+  joySensitivity: number; // 0.5..1.6 joystick speed controller
+  camDistance: number;    // 2.8..9.0 TPP camera distance
   headlightMode: HeadlightMode;
   shadowQuality: ShadowQuality;
   effectsQuality: EffectsQuality;
@@ -86,6 +91,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   driveMode: 'buttons',
   steerSensitivity: 1.0,
   cameraSensitivity: 1.0,
+  joySensitivity: 1.0,
+  camDistance: 4.6,
   headlightMode: 'auto',
   shadowQuality: 'medium',
   effectsQuality: 'high',
@@ -191,16 +198,16 @@ export const GRAPHICS_PRESETS: Record<
   },
   ultra_extreme: {
     label: 'Ultra Extreme',
-    desc: 'Max clarity, crisp 2K shadows & glow',
-    pixelRatioCap: 1.85,
+    desc: 'Max smooth clarity, crisp shadows & glow',
+    pixelRatioCap: 1.45,
     shadows: true,
-    shadowSize: 2048,
-    shadowRange: 56,
-    rainCount: 900,
-    heroRigs: 8,
+    shadowSize: 1024,
+    shadowRange: 54,
+    rainCount: 820,
+    heroRigs: 6,
     exposureBoost: 1.12,
     bumpBoost: 1.25,
-    farClip: 640,
+    farClip: 620,
   },
 };
 
@@ -292,6 +299,9 @@ export const BUTTON_LABELS: Record<CustomizableBtnId, string> = {
   punch: 'Mukka',
   kick: 'Laat',
   block: 'Bachao',
+  crouch: 'Crouch',
+  prone: 'Prone',
+  sprint_lock: 'Sprint Lock',
   ride: 'Ride / Exit',
   horn: 'Horn / Bell',
   jump: 'Jump',

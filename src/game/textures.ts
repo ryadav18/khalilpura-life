@@ -660,51 +660,42 @@ function createGrassClumpTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, size, size);
   const rand = seededRand(80441);
 
-  for (let i = 0; i < 24; i++) {
-    const bx = size * (0.12 + rand() * 0.76);
+  // Dense neat manicured cricket-field turf blades (low, full, natural green!)
+  for (let i = 0; i < 42; i++) {
+    const bx = size * (0.04 + rand() * 0.92);
     const by = size;
-    const h = size * (0.44 + rand() * 0.50);
-    const lean = (rand() - 0.5) * size * 0.42;
-    const w = 7 + rand() * 11;
-    const isDry = rand() < 0.14;
+    const h = size * (0.34 + rand() * 0.44);
+    const lean = (rand() - 0.5) * size * 0.22;
+    const w = 6 + rand() * 9;
+    const isWarm = rand() < 0.1;
     const grad = ctx.createLinearGradient(bx, by, bx + lean, by - h);
-    if (isDry) {
-      grad.addColorStop(0, '#44461d');
-      grad.addColorStop(0.5, '#8d8c37');
-      grad.addColorStop(1, '#c8b454');
+    if (isWarm) {
+      grad.addColorStop(0, '#2a4a1a');
+      grad.addColorStop(0.55, '#598d2e');
+      grad.addColorStop(1, '#9bbf48');
     } else {
-      const darkG = 58 + Math.floor(rand() * 24);
-      const midG = 116 + Math.floor(rand() * 34);
-      const tipG = 160 + Math.floor(rand() * 38);
-      grad.addColorStop(0, `rgb(28,${darkG},18)`);
-      grad.addColorStop(0.52, `rgb(68,${midG},32)`);
-      grad.addColorStop(1, `rgb(138,${tipG},62)`);
+      const darkG = 66 + Math.floor(rand() * 20);
+      const midG = 122 + Math.floor(rand() * 28);
+      const tipG = 166 + Math.floor(rand() * 30);
+      grad.addColorStop(0, `rgb(24,${darkG},18)`);
+      grad.addColorStop(0.55, `rgb(56,${midG},32)`);
+      grad.addColorStop(1, `rgb(112,${tipG},58)`);
     }
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(bx - w * 0.5, by);
-    ctx.quadraticCurveTo(bx + lean * 0.35 - w * 0.25, by - h * 0.56, bx + lean, by - h);
-    ctx.quadraticCurveTo(bx + lean * 0.35 + w * 0.25, by - h * 0.56, bx + w * 0.5, by);
+    ctx.quadraticCurveTo(bx + lean * 0.35 - w * 0.2, by - h * 0.62, bx + lean, by - h);
+    ctx.quadraticCurveTo(bx + lean * 0.35 + w * 0.2, by - h * 0.62, bx + w * 0.5, by);
     ctx.closePath();
     ctx.fill();
 
-    // Subtle central vein highlight
-    ctx.strokeStyle = isDry ? 'rgba(240,225,130,0.35)' : 'rgba(195,232,120,0.28)';
-    ctx.lineWidth = 1.2;
+    // Fine natural blade highlight sheen
+    ctx.strokeStyle = 'rgba(185,232,115,0.22)';
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
     ctx.moveTo(bx, by);
-    ctx.quadraticCurveTo(bx + lean * 0.35, by - h * 0.56, bx + lean, by - h);
+    ctx.quadraticCurveTo(bx + lean * 0.35, by - h * 0.62, bx + lean, by - h);
     ctx.stroke();
-  }
-
-  // Tiny Bihar wild grass flower specks near tips
-  for (let f = 0; f < 5; f++) {
-    const fx = size * (0.2 + rand() * 0.6);
-    const fy = size * (0.2 + rand() * 0.35);
-    ctx.fillStyle = f % 2 === 0 ? '#fef08a' : '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(fx, fy, 3 + rand() * 2.5, 0, Math.PI * 2);
-    ctx.fill();
   }
   return configureCutoutTex(c);
 }

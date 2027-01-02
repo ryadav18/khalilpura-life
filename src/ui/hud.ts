@@ -74,6 +74,12 @@ export class VillageHUD {
   private dlgTimer = 0;
   private lastAnimalKey = '';
   private lastMinimapTs = 0;
+  private minimapZoom = 1.65;
+  private mapZoom = 1.0;
+  private mapPanX = 0;
+  private mapPanZ = 0;
+  private mapDrag: { x: number; y: number; panX: number; panZ: number } | null = null;
+  private mapPinchDist: number | null = null;
 
   constructor(root: HTMLElement, engine: GameEngine) {
     this.root = root;
@@ -88,7 +94,7 @@ export class VillageHUD {
         <div class="title-bg" style="background-image:url('./splash.jpg')"></div>
         <div class="title-scrim"></div>
         <div class="title-card">
-          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v7.0.0</div>
+          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v8.0.0</div>
           <h1>Khalilpura: <span>Zindagi</span></h1>
           <p class="title-sub">
             Realistic Bihar Village Simulator — <b>Realistic Wind-Swaying Grass & Trees</b>, <b>640m Village</b>, <b>6 Vehicles & Traffic</b>, <b>Up to 144 FPS</b> & <b>Full HUD Editor!</b>
@@ -197,9 +203,13 @@ export class VillageHUD {
           </div>
           <div class="minimap-wrap cust-btn" data-ctrl="minimap" id="btn-open-map" role="button" aria-label="Open village map">
             <canvas id="minimap-canvas" width="128" height="128"></canvas>
+            <div class="mini-zoom-col">
+              <button type="button" class="map-zoom-btn" id="btn-minimap-zin" aria-label="Zoom in minimap">+</button>
+              <button type="button" class="map-zoom-btn" id="btn-minimap-zout" aria-label="Zoom out minimap">−</button>
+            </div>
             <div class="minimap-label">${ICONS.map} Map</div>
           </div>
-          <div class="fps-tag cust-btn" data-ctrl="fps_tag" id="hud-fps">Ultra • 60 FPS</div>
+          <div class="fps-tag cust-btn" data-ctrl="fps_tag" id="hud-fps">Ultra • 60/144 FPS</div>
         </div>
 
         <!-- Busy Progress Bar -->
@@ -241,7 +251,7 @@ export class VillageHUD {
           </div>
         </div>
 
-        <!-- Bottom Right: On-Foot Combat (Danda/Mukka/Laat/Block), Vehicle, Jump & Action -->
+        <!-- Bottom Right: On-Foot Combat (Danda/Mukka/Laat/Block), Stances, Sprint Lock, Vehicle, Jump & Action -->
         <div class="controls-br" id="foot-controls">
           <div class="combat-col" id="combat-col">
             <button id="btn-danda" class="ctrl-round combat cust-btn" data-ctrl="danda" title="Lathi / Danda (K)">${ICONS.stick}<span>Danda</span></button>
@@ -250,6 +260,9 @@ export class VillageHUD {
             <button id="btn-block" class="ctrl-round guard cust-btn" data-ctrl="block" title="Bachao / Block (Q or L)">${ICONS.shield}<span>Bachao</span></button>
           </div>
           <div class="secondary-btns">
+            <button id="btn-sprint-lock" class="ctrl-round cust-btn" data-ctrl="sprint_lock" title="Sprint Lock (R)">${ICONS.sprintLock}<span>RunLk</span></button>
+            <button id="btn-crouch" class="ctrl-round cust-btn" data-ctrl="crouch" title="Crouch (C)">${ICONS.crouch}<span>Crouch</span></button>
+            <button id="btn-prone" class="ctrl-round cust-btn" data-ctrl="prone" title="Prone (Z)">${ICONS.prone}<span>Prone</span></button>
             <button id="btn-cycle" class="ctrl-round cust-btn" data-ctrl="ride" title="Ride / Exit Vehicle (F)">${ICONS.bike}<span id="lbl-veh">Ride</span></button>
             <button id="btn-bell" class="ctrl-round cust-btn" data-ctrl="horn" title="Horn / Bell (B)">${ICONS.bell}<span id="lbl-horn">Horn</span></button>
             <button id="btn-jump" class="ctrl-round cust-btn" data-ctrl="jump" title="Jump (Space)">${ICONS.jump}<span>Jump</span></button>
@@ -335,6 +348,17 @@ export class VillageHUD {
     this.root.querySelector('#btn-life-quick')!.addEventListener('click', () => this.engine.setShopMode('life_panel'));
     this.root.querySelector('#btn-open-mausam')!.addEventListener('click', () => this.engine.setShopMode('mausam'));
     this.root.querySelector('#btn-open-map')!.addEventListener('click', () => this.engine.setShopMode('map'));
+    const bindMiniZoom = (sel: string, factor: number) => {
+      this.root.querySelector(sel)?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.minimapZoom = Math.max(1.0, Math.min(4.2, +(this.minimapZoom * factor).toFixed(2)));
+        if (this.minimapCanvas && this.lastSnap) {
+          this.drawMap(this.minimapCanvas, this.lastSnap, 128, false);
+        }
+      });
+    };
+    bindMiniZoom('#btn-minimap-zin', 1.3);
+    bindMiniZoom('#btn-minimap-zout', 1 / 1.3);
     this.root.querySelector('#btn-mission-pill')!.addEventListener('click', () => this.engine.setShopMode('missions'));
     this.root.querySelector('#btn-clear-wp')!.addEventListener('click', () => this.engine.clearWaypoint());
     this.root.querySelector('#btn-heal')!.addEventListener('click', () => this.engine.quickHeal());
@@ -352,18 +376,21 @@ export class VillageHUD {
       }
     });
 
-    this.root.querySelector('#btn-action')!.addEventListener('click', () => {
-      if (!this.editingLayout) this.engine.triggerInteract();
-    });
-    this.root.querySelector('#btn-punch')!.addEventListener('click', () => {
-      if (!this.editingLayout) this.engine.triggerAttack('punch');
-    });
-    this.root.querySelector('#btn-danda')!.addEventListener('click', () => {
-      if (!this.editingLayout) this.engine.triggerAttack('danda');
-    });
-    this.root.querySelector('#btn-kick')!.addEventListener('click', () => {
-      if (!this.editingLayout) this.engine.triggerAttack('kick');
-    });
+    const bindTap = (sel: string, fn: () => void) => {
+      const el = this.root.querySelector(sel) as HTMLElement | null;
+      if (!el) return;
+      el.addEventListener('pointerdown', (e) => {
+        if (this.editingLayout) return;
+        e.preventDefault();
+        e.stopPropagation();
+        fn();
+      });
+    };
+
+    bindTap('#btn-action', () => this.engine.triggerInteract());
+    bindTap('#btn-punch', () => this.engine.triggerAttack('punch'));
+    bindTap('#btn-danda', () => this.engine.triggerAttack('danda'));
+    bindTap('#btn-kick', () => this.engine.triggerAttack('kick'));
 
     const btnBlock = this.root.querySelector('#btn-block') as HTMLElement;
     const startBlock = (e: Event) => {
@@ -372,21 +399,17 @@ export class VillageHUD {
       this.engine.setBlocking(true);
     };
     const endBlock = () => this.engine.setBlocking(false);
-    btnBlock.addEventListener('touchstart', startBlock, { passive: false });
-    btnBlock.addEventListener('touchend', endBlock);
-    btnBlock.addEventListener('touchcancel', endBlock);
-    btnBlock.addEventListener('mousedown', startBlock);
-    window.addEventListener('mouseup', endBlock);
+    btnBlock.addEventListener('pointerdown', startBlock);
+    btnBlock.addEventListener('pointerup', endBlock);
+    btnBlock.addEventListener('pointercancel', endBlock);
+    btnBlock.addEventListener('pointerleave', endBlock);
 
-    this.root.querySelector('#btn-cycle')!.addEventListener('click', () => {
-      if (!this.editingLayout) this.engine.toggleNearestVehicle();
-    });
-    this.root.querySelector('#btn-bell')!.addEventListener('click', () => {
-      if (!this.editingLayout) this.engine.ringBell();
-    });
-    this.root.querySelector('#btn-jump')!.addEventListener('click', () => {
-      if (!this.editingLayout) this.engine.triggerJump();
-    });
+    bindTap('#btn-cycle', () => this.engine.toggleNearestVehicle());
+    bindTap('#btn-bell', () => this.engine.ringBell());
+    bindTap('#btn-jump', () => this.engine.triggerJump());
+    bindTap('#btn-crouch', () => this.engine.toggleCrouch());
+    bindTap('#btn-prone', () => this.engine.toggleProne());
+    bindTap('#btn-sprint-lock', () => this.engine.toggleSprintLock());
 
     // Dedicated Driving Panel buttons (multi-touch pointer safe!)
     const syncDriveInput = () => {
@@ -775,6 +798,9 @@ export class VillageHUD {
       else if (e.code === 'KeyJ') this.engine.triggerAttack('punch');
       else if (e.code === 'KeyK') this.engine.triggerAttack('danda');
       else if (e.code === 'KeyU') this.engine.triggerAttack('kick');
+      else if (e.code === 'KeyC') this.engine.toggleCrouch();
+      else if (e.code === 'KeyZ') this.engine.toggleProne();
+      else if (e.code === 'KeyR') this.engine.toggleSprintLock();
       else if (e.code === 'KeyL' && this.lastSnap?.activeVehicle) this.engine.cycleHeadlightMode();
       else if (e.code === 'KeyH') this.engine.quickHeal();
       else if (e.code === 'KeyM') this.engine.setShopMode(this.lastSnap?.shopMode === 'map' ? null : 'map');
@@ -807,7 +833,9 @@ export class VillageHUD {
     (this.root.querySelector('#hud-name') as HTMLElement).textContent = snap.playerName;
     (this.root.querySelector('#hud-money') as HTMLElement).textContent = `₹${snap.rupees}`;
     (this.root.querySelector('#hud-age-meta') as HTMLElement).textContent = `Age ${snap.ageYears} • ${snap.lifeStageLabel.split(' ')[0]} • ${snap.xp} XP`;
-    (this.root.querySelector('#hud-area') as HTMLElement).textContent = `${snap.currentArea} • ${snap.currentSurface}`;
+    (this.root.querySelector('#hud-area') as HTMLElement).textContent = snap.isSwimming
+      ? `${snap.currentArea} • SWIMMING`
+      : `${snap.currentArea} • ${snap.currentSurface}`;
 
     // Mission Tracker Pill
     const mPill = this.root.querySelector('#btn-mission-pill') as HTMLElement;
@@ -917,7 +945,8 @@ export class VillageHUD {
     (this.root.querySelector('#btn-mute') as HTMLElement).innerHTML = snap.muted ? ICONS.mute : ICONS.volume;
     this.root.querySelector('#btn-speech')!.classList.toggle('active-chip', snap.speechEnabled);
     const gLbl = GRAPHICS_PRESETS[snap.settings.graphicsMode].label;
-    (this.root.querySelector('#hud-fps') as HTMLElement).textContent = `${gLbl} • ${snap.fps} FPS`;
+    const fpsCap = FPS_PRESETS[snap.settings.fpsMode].cap;
+    (this.root.querySelector('#hud-fps') as HTMLElement).textContent = `${gLbl} • ${snap.fps}/${fpsCap} FPS`;
 
     // Waypoint
     const wpPill = this.root.querySelector('#hud-waypoint-pill') as HTMLElement;
@@ -992,6 +1021,9 @@ export class VillageHUD {
     // On-foot Action Buttons states
     this.root.querySelector('#btn-danda')!.classList.toggle('active', snap.dandaEquipped);
     this.root.querySelector('#btn-block')!.classList.toggle('active', snap.blocking);
+    this.root.querySelector('#btn-crouch')?.classList.toggle('stance-on', snap.stance === 'crouch');
+    this.root.querySelector('#btn-prone')?.classList.toggle('stance-on', snap.stance === 'prone');
+    this.root.querySelector('#btn-sprint-lock')?.classList.toggle('sprint-on', !!snap.sprintLocked);
     this.root.querySelector('#btn-cycle')!.classList.toggle('active', !!snap.activeVehicle);
     (this.root.querySelector('#lbl-veh') as HTMLElement).textContent = snap.activeVehicle ? 'Exit' : 'Ride';
     (this.root.querySelector('#lbl-horn') as HTMLElement).textContent = snap.activeVehicle?.kind === 'cycle' ? 'Bell' : 'Horn';
@@ -1075,14 +1107,14 @@ export class VillageHUD {
 
     const p5Key = `${this.kiranaTab}_${this.missionTab}_${snap.inTemplateInterior ? 1 : 0}_${snap.karma}_${Math.round(snap.stats.happiness)}_${snap.outfit?.outfitId ?? ''}_${snap.outfit?.hairId ?? ''}_${snap.activeEvent?.id ?? ''}_${snap.inventory.dhaan}_${snap.inventory.gehun}_${snap.inventory.sarson}_${snap.inventory.makka}_${snap.inventory.milk}_${snap.inventory.eggs ?? 0}_${snap.inventory.litti}_${snap.inventory.sattu}_${snap.transactions?.length ?? 0}_${snap.dailyMissions?.map((d) => `${d.progress}${d.completed ? 1 : 0}`).join('') ?? ''}`;
     const vKey = `${snap.activeVehicle?.id ?? ''}_${snap.garageVehicles?.map((v) => `${v.owned ? 1 : 0}:${v.color}:${v.fuel}:${v.condition}:${v.upgrades.engine}${v.upgrades.brakes}${v.upgrades.tank}${v.upgrades.body}`).join('|') ?? ''}`;
-    const sKey = `${snap.settings.graphicsMode}_${snap.settings.fpsMode}_${snap.settings.colorMode}_${snap.settings.shadowQuality ?? ''}_${snap.settings.effectsQuality ?? ''}_${snap.settings.season ?? ''}_${Math.round((snap.settings.musicVolume ?? 0.35) * 100)}_${Math.round((snap.settings.ambienceVolume ?? 0.75) * 100)}_${Math.round((snap.settings.sfxVolume ?? 0.85) * 100)}_${snap.muted ? 1 : 0}_${snap.settings.driveMode}_${snap.settings.steerSensitivity}_${snap.settings.cameraSensitivity}_${snap.settings.headlightMode}_${this.settingsTab}`;
+    const sKey = `${snap.settings.graphicsMode}_${snap.settings.fpsMode}_${snap.settings.colorMode}_${snap.settings.shadowQuality ?? ''}_${snap.settings.effectsQuality ?? ''}_${snap.settings.season ?? ''}_${Math.round((snap.settings.musicVolume ?? 0.35) * 100)}_${Math.round((snap.settings.ambienceVolume ?? 0.75) * 100)}_${Math.round((snap.settings.sfxVolume ?? 0.85) * 100)}_${snap.muted ? 1 : 0}_${snap.settings.driveMode}_${snap.settings.steerSensitivity}_${snap.settings.cameraSensitivity}_${snap.settings.joySensitivity ?? 1.0}_${snap.settings.camDistance ?? 4.6}_${snap.settings.headlightMode}_${this.settingsTab}`;
     const modalKey = `${snap.paused}_${snap.shopMode}_${snap.rupees}_${snap.dukanStock}_${snap.dukanOpen}_${snap.married}_${snap.childrenCount}_${snap.houseLevel}_${snap.weather}_${snap.timeSpeed}_${snap.autoWeather}_${snap.timePhase}_${snap.missionsDone}_${snap.level}_${sKey}_${p5Key}_${vKey}`;
     if (modalKey !== this.lastModalKey) {
       this.lastModalKey = modalKey;
       this.renderModal(snap);
     }
     if (this.fullMapCanvas && snap.shopMode === 'map') {
-      this.drawMap(this.fullMapCanvas, snap, 300, true);
+      this.drawMap(this.fullMapCanvas, snap, 320, true);
     }
 
     const sumBackdrop = this.root.querySelector('#summary-modal') as HTMLElement;
@@ -1246,6 +1278,10 @@ export class VillageHUD {
                    </div>`
                 : `<div class="sec-title">Camera Sensitivity: <b>${(s.cameraSensitivity ?? 1.0).toFixed(1)}x</b></div>
                    <input id="rng-cam-sens" class="wide-range" type="range" min="0.5" max="1.8" step="0.1" value="${s.cameraSensitivity ?? 1.0}" />
+                   <div class="sec-title" style="margin-top:10px">TPP View Distance: <b>${(s.camDistance ?? 4.6).toFixed(1)}m</b></div>
+                   <input id="rng-cam-dist" class="wide-range" type="range" min="2.8" max="9.0" step="0.2" value="${s.camDistance ?? 4.6}" />
+                   <div class="sec-title" style="margin-top:10px">Joystick Speed Controller: <b>${(s.joySensitivity ?? 1.0).toFixed(1)}x</b></div>
+                   <input id="rng-joy-sens" class="wide-range" type="range" min="0.5" max="1.6" step="0.1" value="${s.joySensitivity ?? 1.0}" />
                    <div class="sec-title" style="margin-top:14px">Custom HUD Layout Editor</div>
                    <div class="modal-list">
                      <button class="btn-primary" id="btn-open-cust">Customize Buttons (Drag, Resize & Save)</button>
@@ -1309,6 +1345,12 @@ export class VillageHUD {
       });
       card.querySelector('#rng-cam-sens')?.addEventListener('input', (e) => {
         this.engine.updateSettings({ cameraSensitivity: Number((e.target as HTMLInputElement).value) });
+      });
+      card.querySelector('#rng-cam-dist')?.addEventListener('input', (e) => {
+        this.engine.updateSettings({ camDistance: Number((e.target as HTMLInputElement).value) });
+      });
+      card.querySelector('#rng-joy-sens')?.addEventListener('input', (e) => {
+        this.engine.updateSettings({ joySensitivity: Number((e.target as HTMLInputElement).value) });
       });
       card.querySelector('#btn-open-cust')?.addEventListener('click', () => this.enterLayoutEditor());
       card.querySelector('#btn-reset-cust')?.addEventListener('click', () => this.engine.resetButtonLayout());
@@ -1669,8 +1711,17 @@ export class VillageHUD {
       ];
       card.innerHTML = `
         <div class="modal-head"><h2>Khalilpura 640m Map</h2><button class="icon-btn" id="m-close">${ICONS.close}</button></div>
+        <div class="full-map-toolbar">
+          <div class="full-map-zoom-btns">
+            <button type="button" class="map-zoom-btn" id="btn-map-zout" aria-label="Zoom out map">−</button>
+            <span class="map-zoom-readout" id="lbl-map-zoom">${this.mapZoom.toFixed(1)}x</span>
+            <button type="button" class="map-zoom-btn" id="btn-map-zin" aria-label="Zoom in map">+</button>
+            <button type="button" class="map-zoom-btn" id="btn-map-center" aria-label="Center map on player">⊙</button>
+          </div>
+          <span style="font-size:10px;opacity:.75">Drag / Pinch to Pan &amp; Zoom</span>
+        </div>
         <div class="fullmap-layout">
-          <canvas id="full-map-canvas" width="300" height="300"></canvas>
+          <canvas id="full-map-canvas" width="320" height="320"></canvas>
           <div class="place-list">
             ${places
               .map(
@@ -1685,8 +1736,93 @@ export class VillageHUD {
               .join('')}
           </div>
         </div>
+        <div class="map-legend-row">
+          <span><i class="map-dot" style="background:#ff3b30;border:1px solid #fff"></i>Aap</span>
+          <span><i class="map-dot" style="background:#ffcf48"></i>Apna Ghar</span>
+          <span><i class="map-dot" style="background:#c45a3a"></i>Ghar</span>
+          <span><i class="map-dot" style="background:#2f8e99"></i>Pokhar</span>
+          <span><i class="map-dot" style="background:#2e6f31"></i>Ped</span>
+          <span><i class="map-dot" style="background:#38bdf8"></i>Gadi</span>
+          <span><i class="map-dot" style="background:#fb923c"></i>Traffic</span>
+        </div>
       `;
       this.fullMapCanvas = card.querySelector('#full-map-canvas');
+      const syncZoomLbl = () => {
+        const zl = card.querySelector('#lbl-map-zoom') as HTMLElement | null;
+        if (zl) zl.textContent = `${this.mapZoom.toFixed(1)}x`;
+        if (this.fullMapCanvas && this.lastSnap) {
+          this.drawMap(this.fullMapCanvas, this.lastSnap, 320, true);
+        }
+      };
+      const clampPan = () => {
+        const maxPan = WORLD_HALF * Math.max(0, 1 - 1 / this.mapZoom) + 20;
+        this.mapPanX = Math.max(-maxPan, Math.min(maxPan, this.mapPanX));
+        this.mapPanZ = Math.max(-maxPan, Math.min(maxPan, this.mapPanZ));
+      };
+      card.querySelector('#btn-map-zin')!.addEventListener('click', () => {
+        this.mapZoom = Math.min(5.0, +(this.mapZoom * 1.35).toFixed(2));
+        clampPan();
+        syncZoomLbl();
+      });
+      card.querySelector('#btn-map-zout')!.addEventListener('click', () => {
+        this.mapZoom = Math.max(1.0, +(this.mapZoom / 1.35).toFixed(2));
+        clampPan();
+        syncZoomLbl();
+      });
+      card.querySelector('#btn-map-center')!.addEventListener('click', () => {
+        if (this.lastSnap) {
+          this.mapPanX = this.lastSnap.playerX;
+          this.mapPanZ = this.lastSnap.playerZ;
+        } else {
+          this.mapPanX = 0;
+          this.mapPanZ = 0;
+        }
+        this.mapZoom = Math.max(2.0, this.mapZoom);
+        clampPan();
+        syncZoomLbl();
+      });
+      if (this.fullMapCanvas) {
+        const mc = this.fullMapCanvas;
+        mc.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          this.mapZoom = Math.max(1.0, Math.min(5.0, +(this.mapZoom * (e.deltaY < 0 ? 1.18 : 1 / 1.18)).toFixed(2)));
+          clampPan();
+          syncZoomLbl();
+        }, { passive: false });
+        mc.addEventListener('pointerdown', (e) => {
+          this.mapDrag = { x: e.clientX, y: e.clientY, panX: this.mapPanX, panZ: this.mapPanZ };
+          mc.setPointerCapture?.(e.pointerId);
+        });
+        mc.addEventListener('pointermove', (e) => {
+          if (!this.mapDrag) return;
+          const worldSpan = (WORLD_HALF * 2) / this.mapZoom;
+          const rect = mc.getBoundingClientRect();
+          const scale = worldSpan / Math.max(1, rect.width);
+          this.mapPanX = this.mapDrag.panX - (e.clientX - this.mapDrag.x) * scale;
+          this.mapPanZ = this.mapDrag.panZ - (e.clientY - this.mapDrag.y) * scale;
+          clampPan();
+          if (this.lastSnap) this.drawMap(mc, this.lastSnap, 320, true);
+        });
+        const stopDrag = () => { this.mapDrag = null; };
+        mc.addEventListener('pointerup', stopDrag);
+        mc.addEventListener('pointercancel', stopDrag);
+        mc.addEventListener('touchmove', (e) => {
+          if (e.touches.length === 2) {
+            e.preventDefault();
+            const d = Math.hypot(
+              e.touches[0].clientX - e.touches[1].clientX,
+              e.touches[0].clientY - e.touches[1].clientY,
+            );
+            if (this.mapPinchDist && this.mapPinchDist > 8) {
+              this.mapZoom = Math.max(1.0, Math.min(5.0, +(this.mapZoom * (d / this.mapPinchDist)).toFixed(2)));
+              clampPan();
+              syncZoomLbl();
+            }
+            this.mapPinchDist = d;
+          }
+        }, { passive: false });
+        mc.addEventListener('touchend', () => { this.mapPinchDist = null; });
+      }
       card.querySelector('#m-close')!.addEventListener('click', () => this.engine.setShopMode(null));
       card.querySelectorAll('[data-wp]').forEach((el) =>
         el.addEventListener('click', () => {
@@ -1819,78 +1955,215 @@ export class VillageHUD {
   private drawMap(canvas: HTMLCanvasElement, snap: HudSnapshot, size: number, detailed: boolean): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const toX = (wx: number) => ((wx + WORLD_HALF) / (WORLD_HALF * 2)) * size;
-    const toY = (wz: number) => ((wz + WORLD_HALF) / (WORLD_HALF * 2)) * size;
 
-    ctx.fillStyle = '#4e6c38';
+    const zoom = detailed ? this.mapZoom : this.minimapZoom;
+    const cxWorld = detailed ? this.mapPanX : snap.playerX;
+    const czWorld = detailed ? this.mapPanZ : snap.playerZ;
+    const pxPerM = (size / (WORLD_HALF * 2)) * zoom;
+    const half = size * 0.5;
+    const toX = (wx: number) => half + (wx - cxWorld) * pxPerM;
+    const toY = (wz: number) => half + (wz - czWorld) * pxPerM;
+
+    // 1. Lush village lawn base
+    ctx.fillStyle = '#486b34';
     ctx.fillRect(0, 0, size, size);
 
-    for (const p of this.engine.world.plots) {
-      ctx.fillStyle = p.owner === 'player' ? (p.stage === 'ready' ? '#f2c12e' : '#8b633c') : '#77a344';
-      ctx.fillRect(toX(p.x - p.w / 2), toY(p.z - p.d / 2), (p.w / (WORLD_HALF * 2)) * size, (p.d / (WORLD_HALF * 2)) * size);
+    // Subtle cricket-lawn border grid when zoomed in
+    if (zoom >= 1.5) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 1;
+      for (let g = -WORLD_HALF; g <= WORLD_HALF; g += 80) {
+        const gx = toX(g);
+        const gz = toY(g);
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, size);
+        ctx.moveTo(0, gz);
+        ctx.lineTo(size, gz);
+        ctx.stroke();
+      }
     }
+
+    // 2. Farmland plots
+    for (const p of this.engine.world.plots) {
+      const pw = Math.max(2, p.w * pxPerM);
+      const pd = Math.max(2, p.d * pxPerM);
+      ctx.fillStyle = p.owner === 'player' ? (p.stage === 'ready' ? '#eab308' : '#8b5e34') : '#65963a';
+      ctx.fillRect(toX(p.x) - pw / 2, toY(p.z) - pd / 2, pw, pd);
+      ctx.strokeStyle = 'rgba(30,45,20,0.45)';
+      ctx.lineWidth = 0.7;
+      ctx.strokeRect(toX(p.x) - pw / 2, toY(p.z) - pd / 2, pw, pd);
+    }
+
+    // 3. Pakki Sadak & Kharanja Galis (outlined curbs for realistic street map readability!)
     for (const r of this.engine.world.roads) {
-      ctx.strokeStyle = r.kind === 'pakki' ? '#9e9c96' : '#c98a5f';
-      ctx.lineWidth = r.kind === 'pakki' ? (detailed ? 4.5 : 2.5) : detailed ? 2.2 : 1.2;
+      const wBase = r.kind === 'pakki' ? Math.max(3.2, 9.2 * pxPerM) : Math.max(1.8, 4.2 * pxPerM);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = r.kind === 'pakki' ? 'rgba(28,28,28,0.65)' : 'rgba(105,62,32,0.55)';
+      ctx.lineWidth = wBase + 1.4;
+      ctx.beginPath();
+      ctx.moveTo(toX(r.x1), toY(r.z1));
+      ctx.lineTo(toX(r.x2), toY(r.z2));
+      ctx.stroke();
+
+      ctx.strokeStyle = r.kind === 'pakki' ? '#9c9ea3' : '#d29364';
+      ctx.lineWidth = wBase;
       ctx.beginPath();
       ctx.moveTo(toX(r.x1), toY(r.z1));
       ctx.lineTo(toX(r.x2), toY(r.z2));
       ctx.stroke();
     }
-    ctx.fillStyle = '#257c85';
-    ctx.beginPath();
-    ctx.ellipse(
-      toX(POKHAR_CENTER.x),
-      toY(POKHAR_CENTER.z),
-      (POKHAR_CENTER.rx / (WORLD_HALF * 2)) * size,
-      (POKHAR_CENTER.rz / (WORLD_HALF * 2)) * size,
-      0, 0, Math.PI * 2,
-    );
-    ctx.fill();
 
+    // 4. Pokhar / Talab (sandy bank, layered water & west concrete ghat steps!)
+    const pkx = toX(POKHAR_CENTER.x);
+    const pky = toY(POKHAR_CENTER.z);
+    const prx = POKHAR_CENTER.rx * pxPerM;
+    const pry = POKHAR_CENTER.rz * pxPerM;
+    ctx.fillStyle = '#9c835d';
+    ctx.beginPath();
+    ctx.ellipse(pkx, pky, prx * 1.1, pry * 1.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1f7f92';
+    ctx.beginPath();
+    ctx.ellipse(pkx, pky, prx, pry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#38a3b8';
+    ctx.beginPath();
+    ctx.ellipse(pkx, pky, prx * 0.65, pry * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // West ghat concrete stair strip
+    ctx.fillStyle = '#d6d3d1';
+    ctx.fillRect(pkx - prx * 0.99, pky - 6.5 * pxPerM, Math.max(2, 5.5 * pxPerM), Math.max(3, 13 * pxPerM));
+
+    // 5. Real Rotated House Structures (all 108 houses scaled & rotated accurately!)
     for (const h of this.engine.world.houses) {
-      ctx.fillStyle = h.isPlayerHome ? '#ffcf48' : '#b85b3b';
-      const s = detailed ? 3.8 : 1.9;
-      ctx.fillRect(toX(h.x) - s / 2, toY(h.z) - s / 2, s, s);
+      const hx = toX(h.x);
+      const hy = toY(h.z);
+      if (hx < -24 || hx > size + 24 || hy < -24 || hy > size + 24) continue;
+      const hw = Math.max(2.6, h.w * pxPerM);
+      const hd = Math.max(2.6, h.d * pxPerM);
+      ctx.save();
+      ctx.translate(hx, hy);
+      ctx.rotate(-h.rotation);
+      ctx.fillStyle = h.isPlayerHome ? '#facc15' : h.roofType === 'dhalai' ? '#cbd5e1' : h.roofType === 'tin' ? '#94a3b8' : '#b85b3b';
+      ctx.strokeStyle = h.isPlayerHome ? '#78350f' : 'rgba(28,16,10,0.68)';
+      ctx.lineWidth = h.isPlayerHome ? 1.5 : 0.7;
+      ctx.fillRect(-hw / 2, -hd / 2, hw, hd);
+      ctx.strokeRect(-hw / 2, -hd / 2, hw, hd);
+      ctx.restore();
     }
 
-    // Vehicle markers (cyan dots!)
-    for (const v of this.engine.world.vehicles) {
-      ctx.fillStyle = '#38bdf8';
+    // 6. Village Landmarks
+    for (const lm of this.engine.world.landmarks) {
+      if (lm.kind === 'pokhar') continue;
+      const lx = toX(lm.x);
+      const ly = toY(lm.z);
+      if (lx < -28 || lx > size + 28 || ly < -28 || ly > size + 28) continue;
+      const lw = Math.max(3.5, lm.w * pxPerM);
+      const ld = Math.max(3.5, lm.d * pxPerM);
+      ctx.fillStyle = lm.kind === 'mandir' ? '#f97316' : lm.kind === 'masjid' ? '#10b981' : lm.kind === 'vidyalaya' ? '#fde047' : lm.kind === 'petrol' ? '#ef4444' : '#e2e8f0';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 0.9;
+      ctx.fillRect(lx - lw / 2, ly - ld / 2, lw, ld);
+      ctx.strokeRect(lx - lw / 2, ly - ld / 2, lw, ld);
+      if (detailed && zoom >= 1.2) {
+        ctx.fillStyle = '#fff8e7';
+        ctx.font = 'bold 8px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(lm.name.split(' ')[0], lx, ly - ld / 2 - 2);
+      }
+    }
+
+    // 7. Trees (layered canopy dots!)
+    for (const t of this.engine.world.trees) {
+      const tx = toX(t.x);
+      const ty = toY(t.z);
+      if (tx < -8 || tx > size + 8 || ty < -8 || ty > size + 8) continue;
+      const tr = Math.max(1.3, (2.2 * (t.scale || 1)) * pxPerM);
+      ctx.fillStyle = t.kind === 'bamboo' ? '#3d8b40' : t.kind === 'palm' ? '#4f8f32' : '#1e5b24';
       ctx.beginPath();
-      ctx.arc(toX(v.x), toY(v.z), detailed ? 3.0 : 1.7, 0, Math.PI * 2);
+      ctx.arc(tx, ty, Math.min(6.5, tr), 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Badmash markers (red!)
+    // 8. Parked Vehicles (cyan) & Moving AI Traffic (orange)
+    for (const v of this.engine.world.vehicles) {
+      const vx = toX(v.x);
+      const vy = toY(v.z);
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = '#082f49';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(vx, vy, detailed ? 3.2 : 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (snap.trafficDots) {
+      for (const td of snap.trafficDots) {
+        const vx = toX(td.x);
+        const vy = toY(td.z);
+        ctx.fillStyle = '#fb923c';
+        ctx.strokeStyle = '#431407';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.arc(vx, vy, detailed ? 2.9 : 1.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // 9. Badmash markers (red / gold boss)
     for (const bm of this.engine.world.badmashSeeds) {
       if (bm.defeated) continue;
       ctx.fillStyle = bm.isBoss ? '#facc15' : '#ef4444';
       ctx.beginPath();
-      ctx.arc(toX(bm.x), toY(bm.z), detailed ? 3.5 : 2.0, 0, Math.PI * 2);
+      ctx.arc(toX(bm.x), toY(bm.z), detailed ? 3.8 : 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
 
+    // 10. Waypoint beacon ring
     if (snap.waypoint) {
-      ctx.strokeStyle = '#ffd166';
-      ctx.lineWidth = 2;
+      const wx = toX(snap.waypoint.x);
+      const wy = toY(snap.waypoint.z);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(toX(snap.waypoint.x), toY(snap.waypoint.z), detailed ? 7 : 4.5, 0, Math.PI * 2);
+      ctx.arc(wx, wy, detailed ? 7.5 : 5.0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
+    // 11. High-Visibility Glowing Player Direction Arrow + Sight Cone!
     const px = toX(snap.playerX);
     const py = toY(snap.playerZ);
+    const arrowLen = detailed ? 10.5 : 8.5;
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(-snap.playerYaw + Math.PI);
-    ctx.fillStyle = '#ff3b30';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.4;
+
+    // Subtle viewing direction cone
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
     ctx.beginPath();
-    ctx.moveTo(0, -5.5);
-    ctx.lineTo(4.2, 4.5);
-    ctx.lineTo(-4.2, 4.5);
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, arrowLen * 2.1, -Math.PI * 0.68, -Math.PI * 0.32);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft halo behind arrow
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.38)';
+    ctx.beginPath();
+    ctx.arc(0, 0, arrowLen * 1.05, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp white-bordered directional arrow pointing forward
+    ctx.fillStyle = '#ff2d20';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.0;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -arrowLen);
+    ctx.lineTo(arrowLen * 0.72, arrowLen * 0.65);
+    ctx.lineTo(0, arrowLen * 0.22);
+    ctx.lineTo(-arrowLen * 0.72, arrowLen * 0.65);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();

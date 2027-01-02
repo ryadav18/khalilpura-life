@@ -534,6 +534,10 @@ export interface HudSnapshot {
   playerYaw: number;
   activeDialogue: { npcName: string; role: string; text: string; friendship: number; seq: number } | null;
   floatingPopups: FloatingPopup[];
+  stance?: 'stand' | 'crouch' | 'prone';
+  isSwimming?: boolean;
+  sprintLocked?: boolean;
+  trafficDots?: Array<{ x: number; z: number }>;
   settings: GameSettings;
   shopMode: 'chai' | 'kirana' | 'dukan_manage' | 'farm_seed' | 'life_panel' | 'map' | 'mausam' | 'missions' | 'settings' | 'inventory' | 'wardrobe' | 'events' | 'garage' | 'petrol' | null;
   plots: FarmPlotDef[];
