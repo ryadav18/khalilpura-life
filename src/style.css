@@ -1734,3 +1734,48 @@ body,
   text-align: center;
 }
 
+/* ─── Full Individual HUD Layout Editor ─── */
+.leb-select {
+  background: rgba(15, 23, 42, 0.92);
+  color: #fde68a;
+  border: 1px solid rgba(245, 197, 66, 0.55);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  max-width: 170px;
+}
+.editing-layout .cust-btn {
+  outline: 1.5px dashed rgba(253, 224, 71, 0.65);
+  outline-offset: 2px;
+  cursor: move !important;
+  touch-action: none !important;
+  will-change: transform;
+}
+.editing-layout .cust-btn.selected-edit {
+  outline: 2.5px solid #fde047 !important;
+  box-shadow: 0 0 12px rgba(253, 224, 71, 0.72) !important;
+  z-index: 60 !important;
+}
+.editing-layout .edit-preview {
+  display: flex !important;
+}
+.editing-layout .speedo-pill.edit-preview,
+.editing-layout .fps-tag.edit-preview {
+  display: inline-flex !important;
+}
+.editing-layout .hud-tl,
+.editing-layout .hud-tc,
+.editing-layout .hud-tr,
+.editing-layout .controls-br,
+.editing-layout .drive-panel {
+  z-index: 52;
+}
+.layout-editor-bar {
+  z-index: 95 !important;
+}
+.cust-btn {
+  transform-origin: center center;
+}
+
+

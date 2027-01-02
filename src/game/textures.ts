@@ -42,6 +42,10 @@ export interface TextureBundle {
   roadMap: THREE.CanvasTexture;
   roadBump: THREE.CanvasTexture;
   grassMap: THREE.CanvasTexture;
+  grassClumpMap: THREE.CanvasTexture;
+  leafClusterMap: THREE.CanvasTexture;
+  palmFrondMap: THREE.CanvasTexture;
+  bambooLeafMap: THREE.CanvasTexture;
   soilMap: THREE.CanvasTexture;
   doorMap: THREE.CanvasTexture;
   shutterMap: THREE.CanvasTexture;
@@ -637,6 +641,203 @@ function createConcreteBump(): THREE.CanvasTexture {
   return configureTex(c, 2, 2, false);
 }
 
+function configureCutoutTex(c: HTMLCanvasElement): THREE.CanvasTexture {
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
+/**
+ * Multi-blade curved Bihar meadow grass tuft (alpha-cutout RGBA) for wind-swaying InstancedMesh.
+ */
+function createGrassClumpTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  ctx.clearRect(0, 0, size, size);
+  const rand = seededRand(80441);
+
+  for (let i = 0; i < 24; i++) {
+    const bx = size * (0.12 + rand() * 0.76);
+    const by = size;
+    const h = size * (0.44 + rand() * 0.50);
+    const lean = (rand() - 0.5) * size * 0.42;
+    const w = 7 + rand() * 11;
+    const isDry = rand() < 0.14;
+    const grad = ctx.createLinearGradient(bx, by, bx + lean, by - h);
+    if (isDry) {
+      grad.addColorStop(0, '#44461d');
+      grad.addColorStop(0.5, '#8d8c37');
+      grad.addColorStop(1, '#c8b454');
+    } else {
+      const darkG = 58 + Math.floor(rand() * 24);
+      const midG = 116 + Math.floor(rand() * 34);
+      const tipG = 160 + Math.floor(rand() * 38);
+      grad.addColorStop(0, `rgb(28,${darkG},18)`);
+      grad.addColorStop(0.52, `rgb(68,${midG},32)`);
+      grad.addColorStop(1, `rgb(138,${tipG},62)`);
+    }
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(bx - w * 0.5, by);
+    ctx.quadraticCurveTo(bx + lean * 0.35 - w * 0.25, by - h * 0.56, bx + lean, by - h);
+    ctx.quadraticCurveTo(bx + lean * 0.35 + w * 0.25, by - h * 0.56, bx + w * 0.5, by);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle central vein highlight
+    ctx.strokeStyle = isDry ? 'rgba(240,225,130,0.35)' : 'rgba(195,232,120,0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.quadraticCurveTo(bx + lean * 0.35, by - h * 0.56, bx + lean, by - h);
+    ctx.stroke();
+  }
+
+  // Tiny Bihar wild grass flower specks near tips
+  for (let f = 0; f < 5; f++) {
+    const fx = size * (0.2 + rand() * 0.6);
+    const fy = size * (0.2 + rand() * 0.35);
+    ctx.fillStyle = f % 2 === 0 ? '#fef08a' : '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(fx, fy, 3 + rand() * 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return configureCutoutTex(c);
+}
+
+/**
+ * Branching ovate leaf-cluster texture (alpha-cutout RGBA) for Mango / Neem / Peepal / Banyan canopies & shrubs.
+ */
+function createLeafClusterTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  ctx.clearRect(0, 0, size, size);
+  const rand = seededRand(80442);
+
+  // Subtle inner twig stems
+  ctx.strokeStyle = '#3f2e1f';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  for (let t = 0; t < 4; t++) {
+    const a = (t / 4) * Math.PI * 2 + 0.3;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5, size * 0.56);
+    ctx.quadraticCurveTo(size * 0.5 + Math.cos(a) * 34, size * 0.5 + Math.sin(a) * 28, size * 0.5 + Math.cos(a) * 76, size * 0.5 + Math.sin(a) * 70);
+    ctx.stroke();
+  }
+
+  // Layered ovate leaves with midrib & sunlight gradient
+  for (let i = 0; i < 42; i++) {
+    const ang = rand() * Math.PI * 2;
+    const rad = Math.pow(rand(), 0.72) * 84;
+    const lx = size * 0.5 + Math.cos(ang) * rad;
+    const ly = size * 0.5 + Math.sin(ang) * rad;
+    const lw = 28 + rand() * 24;
+    const lh = 13 + rand() * 11;
+    const rot = ang + (rand() - 0.5) * 1.1;
+    const lit = Math.max(0, Math.min(1, 0.25 + (1 - ly / size) * 0.5 + rand() * 0.28));
+
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(rot);
+    const g = ctx.createLinearGradient(-lw * 0.5, 0, lw * 0.5, 0);
+    const r0 = Math.round(30 + lit * 44);
+    const g0 = Math.round(68 + lit * 78);
+    const b0 = Math.round(24 + lit * 26);
+    const r1 = Math.min(220, r0 + 38);
+    const g1 = Math.min(235, g0 + 42);
+    const b1 = Math.min(140, b0 + 22);
+    g.addColorStop(0, `rgb(${r0},${g0},${b0})`);
+    g.addColorStop(1, `rgb(${r1},${g1},${b1})`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(-lw * 0.52, 0);
+    ctx.quadraticCurveTo(0, -lh, lw * 0.54, 0);
+    ctx.quadraticCurveTo(0, lh, -lw * 0.52, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(210,242,140,${(0.2 + lit * 0.25).toFixed(2)})`;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-lw * 0.45, 0);
+    ctx.lineTo(lw * 0.44, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+  return configureCutoutTex(c);
+}
+
+/**
+ * Feathery Indian Taar / Date Palm frond (alpha-cutout RGBA).
+ */
+function createPalmFrondTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  ctx.clearRect(0, 0, size, size);
+  const rand = seededRand(80443);
+
+  // Central spine
+  ctx.strokeStyle = '#627d32';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(size * 0.5, size * 0.98);
+  ctx.lineTo(size * 0.5, size * 0.04);
+  ctx.stroke();
+
+  for (let i = 0; i < 20; i++) {
+    const t = i / 19;
+    const py = size * (0.92 - t * 0.84);
+    const len = size * (0.14 + Math.sin(t * Math.PI) * 0.34);
+    for (const side of [-1, 1]) {
+      const lit = 0.25 + t * 0.45 + rand() * 0.2;
+      ctx.fillStyle = `rgb(${Math.round(38 + lit * 48)},${Math.round(86 + lit * 72)},${Math.round(28 + lit * 22)})`;
+      ctx.beginPath();
+      ctx.moveTo(size * 0.5, py + 4);
+      ctx.quadraticCurveTo(size * 0.5 + side * len * 0.55, py - 12, size * 0.5 + side * len, py - 24 + (rand() - 0.5) * 6);
+      ctx.quadraticCurveTo(size * 0.5 + side * len * 0.5, py - 2, size * 0.5, py - 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  return configureCutoutTex(c);
+}
+
+/**
+ * Slender clustered bamboo leaves (alpha-cutout RGBA).
+ */
+function createBambooLeafTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size, size);
+  ctx.clearRect(0, 0, size, size);
+  const rand = seededRand(80444);
+
+  for (let i = 0; i < 28; i++) {
+    const cx = size * (0.28 + rand() * 0.44);
+    const cy = size * (0.3 + rand() * 0.44);
+    const ang = rand() * Math.PI * 2;
+    const len = 54 + rand() * 44;
+    const w = 6 + rand() * 4.5;
+    const lit = 0.3 + rand() * 0.6;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    ctx.fillStyle = `rgb(${Math.round(58 + lit * 44)},${Math.round(112 + lit * 66)},${Math.round(30 + lit * 26)})`;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(len * 0.45, -w, len, 0);
+    ctx.quadraticCurveTo(len * 0.45, w, 0, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  return configureCutoutTex(c);
+}
+
 export function createTextureBundle(): TextureBundle {
   const brick = createBrickTextures();
   const khaprail = createKhaprailTextures();
@@ -658,6 +859,10 @@ export function createTextureBundle(): TextureBundle {
     roadMap: createRoadTexture(),
     roadBump: createRoadBump(),
     grassMap: createGrassTexture(),
+    grassClumpMap: createGrassClumpTexture(),
+    leafClusterMap: createLeafClusterTexture(),
+    palmFrondMap: createPalmFrondTexture(),
+    bambooLeafMap: createBambooLeafTexture(),
     soilMap: createSoilTexture(),
     doorMap: createDoorTexture(),
     shutterMap: createShutterTexture(),

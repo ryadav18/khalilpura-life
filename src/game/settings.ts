@@ -1,6 +1,6 @@
 export type GraphicsMode = 'smooth' | 'balanced' | 'ultra' | 'ultra_extreme';
 
-export type FpsMode = 'battery' | 'medium' | 'high' | 'ultra' | 'extreme' | 'extreme_plus' | 'ultra_120';
+export type FpsMode = 'battery' | 'medium' | 'high' | 'ultra' | 'extreme' | 'extreme_plus' | 'ultra_120' | 'ultra_144';
 
 export type ColorMode = 'classic' | 'colorful' | 'realistic' | 'soft' | 'movie';
 
@@ -16,7 +16,29 @@ export interface ButtonLayoutItem {
 }
 
 export type CustomizableBtnId =
+  // Top-Left HUD widgets (each individually draggable & resizable!)
+  | 'profile'
+  | 'stats'
+  | 'heal'
+  | 'area'
+  | 'mission'
+  // Top-Center HUD widgets
+  | 'clock'
+  | 'speedo'
+  | 'distress'
+  | 'boss_bar'
+  | 'waypoint'
+  // Top-Right HUD widgets
+  | 'btn_speech'
+  | 'btn_mute'
+  | 'btn_settings'
+  | 'btn_life'
+  | 'btn_pause'
+  | 'minimap'
+  | 'fps_tag'
+  // Bottom-Left Joystick
   | 'joy'
+  // Bottom-Right On-Foot controls (every button individual!)
   | 'danda'
   | 'punch'
   | 'kick'
@@ -25,8 +47,16 @@ export type CustomizableBtnId =
   | 'horn'
   | 'jump'
   | 'action'
-  | 'drive_steer'
-  | 'drive_pedals';
+  // Driving Controls (every button individual!)
+  | 'drv_left'
+  | 'drv_right'
+  | 'drv_light'
+  | 'drv_horn'
+  | 'drv_garage'
+  | 'drv_exit'
+  | 'drv_boost'
+  | 'drv_brake'
+  | 'drv_gas';
 
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
 export type EffectsQuality = 'low' | 'medium' | 'high';
@@ -51,7 +81,7 @@ export interface GameSettings {
 
 export const DEFAULT_SETTINGS: GameSettings = {
   graphicsMode: 'ultra',
-  fpsMode: 'ultra',
+  fpsMode: 'ultra_144',
   colorMode: 'realistic',
   driveMode: 'buttons',
   steerSensitivity: 1.0,
@@ -67,8 +97,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
 };
 
 /**
- * Automatically picks balanced graphics, shadow & FX defaults for Android / low-RAM devices
- * on first launch (never overrides a player's saved preferences!).
+ * Automatically picks high-FPS, crisp-graphics defaults for Android devices
+ * without starving flagship 90/120/144Hz phones (never overrides saved prefs!).
  */
 export function detectRecommendedSettings(): Partial<GameSettings> {
   if (typeof navigator === 'undefined') return {};
@@ -77,25 +107,26 @@ export function detectRecommendedSettings(): Partial<GameSettings> {
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   const cores = navigator.hardwareConcurrency || 4;
   if (isAndroid) {
-    if ((mem && mem <= 3) || cores <= 4) {
+    if (mem && mem <= 3 && cores <= 4) {
       return {
         graphicsMode: 'smooth',
-        fpsMode: 'medium',
+        fpsMode: 'ultra',
         shadowQuality: 'off',
         effectsQuality: 'low',
       };
     }
-    if ((mem && mem <= 6) || cores <= 6) {
+    if ((mem && mem <= 5) || cores <= 6) {
       return {
         graphicsMode: 'balanced',
-        fpsMode: 'high',
+        fpsMode: 'extreme',
         shadowQuality: 'low',
         effectsQuality: 'medium',
       };
     }
+    // Modern 6GB+/8-core Android phones (including 120Hz/144Hz gaming devices!)
     return {
-      graphicsMode: 'balanced',
-      fpsMode: 'ultra',
+      graphicsMode: 'ultra',
+      fpsMode: 'ultra_144',
       shadowQuality: 'medium',
       effectsQuality: 'high',
     };
@@ -121,55 +152,55 @@ export const GRAPHICS_PRESETS: Record<
 > = {
   smooth: {
     label: 'Low (Smooth)',
-    desc: 'Fastest battery & smooth Android FPS',
-    pixelRatioCap: 0.9,
+    desc: 'Fastest battery & ultra-high FPS',
+    pixelRatioCap: 1.0,
     shadows: false,
     shadowSize: 512,
     shadowRange: 44,
-    rainCount: 280,
-    heroRigs: 2,
-    exposureBoost: 0.96,
-    bumpBoost: 0.5,
-    farClip: 320,
+    rainCount: 320,
+    heroRigs: 3,
+    exposureBoost: 0.98,
+    bumpBoost: 0.6,
+    farClip: 340,
   },
   balanced: {
     label: 'Medium (Balanced)',
-    desc: 'Natural shadows & village clarity',
+    desc: 'Crisp shadows & silky high FPS',
     pixelRatioCap: 1.25,
     shadows: true,
     shadowSize: 1024,
-    shadowRange: 56,
+    shadowRange: 52,
     rainCount: 540,
-    heroRigs: 4,
+    heroRigs: 5,
     exposureBoost: 1.02,
-    bumpBoost: 0.85,
+    bumpBoost: 0.9,
     farClip: 420,
   },
   ultra: {
     label: 'High (Ultra)',
-    desc: 'Sharp textures, full lighting & FX',
-    pixelRatioCap: 1.75,
+    desc: 'Lush grass/trees, sharp shadows & FX',
+    pixelRatioCap: 1.5,
     shadows: true,
-    shadowSize: 2048,
-    shadowRange: 64,
-    rainCount: 900,
+    shadowSize: 1024,
+    shadowRange: 58,
+    rainCount: 820,
     heroRigs: 6,
-    exposureBoost: 1.08,
-    bumpBoost: 1.0,
-    farClip: 540,
+    exposureBoost: 1.06,
+    bumpBoost: 1.05,
+    farClip: 520,
   },
   ultra_extreme: {
     label: 'Ultra Extreme',
-    desc: 'Max sharpness, crisp shadows & glow',
-    pixelRatioCap: 2.25,
+    desc: 'Max clarity, crisp 2K shadows & glow',
+    pixelRatioCap: 1.85,
     shadows: true,
     shadowSize: 2048,
-    shadowRange: 52,
+    shadowRange: 56,
     rainCount: 900,
-    heroRigs: 6,
-    exposureBoost: 1.15,
+    heroRigs: 8,
+    exposureBoost: 1.12,
     bumpBoost: 1.25,
-    farClip: 680,
+    farClip: 640,
   },
 };
 
@@ -181,51 +212,97 @@ export const FPS_PRESETS: Record<FpsMode, { label: string; cap: number }> = {
   extreme: { label: 'Extreme (90)', cap: 90 },
   extreme_plus: { label: 'Extreme Plus (105)', cap: 105 },
   ultra_120: { label: 'Ultra Extreme (120)', cap: 120 },
+  ultra_144: { label: 'Max Smooth (144)', cap: 144 },
 };
 
-export const COLOR_PRESETS: Record<ColorMode, { label: string; cssFilter: string; exposure: number; desc: string }> = {
+// Zero-cost GPU color grading (replaces laggy CSS canvas filter on Android WebView!)
+export const COLOR_PRESETS: Record<
+  ColorMode,
+  {
+    label: string;
+    exposure: number;
+    sunTint: string;
+    hemiBoost: number;
+    fogTint: number; // subtle saturation/mood shift
+    desc: string;
+  }
+> = {
   classic: {
     label: 'Classic',
-    cssFilter: 'saturate(1.06) contrast(1.04) brightness(1.0)',
-    exposure: 1.0,
+    exposure: 1.02,
+    sunTint: '#fff3d6',
+    hemiBoost: 1.0,
+    fogTint: 0x000000,
     desc: 'Natural warm daylight',
   },
   colorful: {
     label: 'Colorful',
-    cssFilter: 'saturate(1.38) contrast(1.1) brightness(1.04)',
-    exposure: 1.06,
+    exposure: 1.08,
+    sunTint: '#ffe8b0',
+    hemiBoost: 1.12,
+    fogTint: 0x10180a,
     desc: 'Rich festival vibrance',
   },
   realistic: {
     label: 'Realistic',
-    cssFilter: 'saturate(1.14) contrast(1.14) brightness(0.98) sepia(0.06)',
-    exposure: 1.04,
+    exposure: 1.05,
+    sunTint: '#fff0cc',
+    hemiBoost: 1.04,
+    fogTint: 0x080a08,
     desc: 'Crisp lifelike Bihar tones',
   },
   soft: {
     label: 'Soft',
-    cssFilter: 'saturate(0.86) contrast(0.94) brightness(1.06) sepia(0.08)',
-    exposure: 1.08,
+    exposure: 1.1,
+    sunTint: '#ffefd9',
+    hemiBoost: 1.14,
+    fogTint: 0x141210,
     desc: 'Gentle morning pastel',
   },
   movie: {
     label: 'Movie',
-    cssFilter: 'saturate(0.94) contrast(1.22) brightness(0.94) sepia(0.14) hue-rotate(-3deg)',
     exposure: 0.96,
+    sunTint: '#ffd399',
+    hemiBoost: 0.9,
+    fogTint: 0x100802,
     desc: 'Cinematic golden contrast',
   },
 };
 
 export const BUTTON_LABELS: Record<CustomizableBtnId, string> = {
+  profile: 'Profile / Level / ₹',
+  stats: 'Health & Needs Bars',
+  heal: 'Heal Pill',
+  area: 'Area Tag',
+  mission: 'Mission Pill',
+  clock: 'Clock & Weather',
+  speedo: 'Speed / Fuel Meter',
+  distress: 'Rescue Alert',
+  boss_bar: 'Enemy HP Bar',
+  waypoint: 'Waypoint Pill',
+  btn_speech: 'Voice Button',
+  btn_mute: 'Mute Button',
+  btn_settings: 'Settings Gear',
+  btn_life: 'Life Profile Icon',
+  btn_pause: 'Pause Button',
+  minimap: 'Minimap',
+  fps_tag: 'FPS Badge',
   joy: 'Joystick',
   danda: 'Danda',
   punch: 'Mukka',
   kick: 'Laat',
   block: 'Bachao',
-  ride: 'Ride',
-  horn: 'Horn',
+  ride: 'Ride / Exit',
+  horn: 'Horn / Bell',
   jump: 'Jump',
   action: 'Action',
-  drive_steer: 'Steer L/R',
-  drive_pedals: 'Gas/Brake/Boost',
+  drv_left: 'Drive Left',
+  drv_right: 'Drive Right',
+  drv_light: 'Drive Headlight',
+  drv_horn: 'Drive Horn',
+  drv_garage: 'Drive Garage',
+  drv_exit: 'Drive Exit',
+  drv_boost: 'Drive Boost',
+  drv_brake: 'Drive Brake',
+  drv_gas: 'Drive Race/Gas',
 };

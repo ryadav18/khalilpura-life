@@ -73,6 +73,7 @@ export class VillageHUD {
   private lastDlgSeq = -1;
   private dlgTimer = 0;
   private lastAnimalKey = '';
+  private lastMinimapTs = 0;
 
   constructor(root: HTMLElement, engine: GameEngine) {
     this.root = root;
@@ -87,10 +88,10 @@ export class VillageHUD {
         <div class="title-bg" style="background-image:url('./splash.jpg')"></div>
         <div class="title-scrim"></div>
         <div class="title-card">
-          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v6.0.0</div>
+          <div class="eyebrow">ARWAL • BIHAR • PIN 804426 • v7.0.0</div>
           <h1>Khalilpura: <span>Zindagi</span></h1>
           <p class="title-sub">
-            Realistic Bihar Village Simulator — <b>Sculpted Character & Smooth Gait</b>, <b>640m Wide Village with LOD</b>, <b>Multi-Layer Sky & Golden Lighting</b>, <b>Branching Trees & Ambience</b>, <b>Up to 120 FPS</b> & <b>Custom Controls!</b>
+            Realistic Bihar Village Simulator — <b>Realistic Wind-Swaying Grass & Trees</b>, <b>640m Village</b>, <b>6 Vehicles & Traffic</b>, <b>Up to 144 FPS</b> & <b>Full HUD Editor!</b>
           </p>
           <div class="title-name-row">
             <label for="player-name-input">Aapka Naam</label>
@@ -129,9 +130,9 @@ export class VillageHUD {
           <div class="sci-text" id="sci-story">Story line</div>
         </div>
 
-        <!-- Top Left: Sleek Open-UI Profile, Needs & Mission Pill -->
+        <!-- Top Left: Sleek Open-UI Profile, Needs & Mission Pill (each individually adjustable!) -->
         <div class="hud-tl">
-          <div class="profile-pill" id="btn-open-life" role="button" aria-label="Life panel">
+          <div class="profile-pill cust-btn" data-ctrl="profile" id="btn-open-life" role="button" aria-label="Life panel">
             <div class="avatar-dot" id="hud-stage-badge">L1</div>
             <div class="profile-info">
               <div class="profile-top">
@@ -141,7 +142,7 @@ export class VillageHUD {
               <div class="profile-meta" id="hud-age-meta">Age 8 • Bachpan</div>
             </div>
           </div>
-          <div class="needs-strip">
+          <div class="needs-strip cust-btn" data-ctrl="stats">
             <div class="need-item" id="need-hunger"><span>Bhookh</span><div class="nbar"><i id="bar-hunger"></i></div></div>
             <div class="need-item" id="need-energy"><span>Neend</span><div class="nbar"><i id="bar-energy"></i></div></div>
             <div class="need-item" id="need-thirst"><span>Pyaas</span><div class="nbar"><i id="bar-thirst"></i></div></div>
@@ -149,9 +150,9 @@ export class VillageHUD {
             <div class="need-item" id="need-bladder"><span>Shauch</span><div class="nbar"><i id="bar-bladder"></i></div></div>
             <div class="need-item" id="need-health"><span>Sehat</span><div class="nbar"><i id="bar-health"></i></div></div>
           </div>
-          <button id="btn-heal" class="heal-pill" style="display:none">${ICONS.heal} <span id="lbl-heal">Chai/Litti Heal</span></button>
-          <div class="area-pill" id="hud-area">Apna Ghar • grass</div>
-          <button id="btn-mission-pill" class="mission-pill">
+          <button id="btn-heal" class="heal-pill cust-btn" data-ctrl="heal" style="display:none">${ICONS.heal} <span id="lbl-heal">Chai/Litti Heal</span></button>
+          <div class="area-pill cust-btn" data-ctrl="area" id="hud-area">Apna Ghar • grass</div>
+          <button id="btn-mission-pill" class="mission-pill cust-btn" data-ctrl="mission">
             <span class="mini-icon">${ICONS.target}</span>
             <div class="mission-copy">
               <strong id="hud-m-title">L1: Subah Ki Lalkaar</strong>
@@ -160,23 +161,23 @@ export class VillageHUD {
           </button>
         </div>
 
-        <!-- Top Center: Clock, Weather, Speedo, Boss Bar & Distress Rescue Alert -->
+        <!-- Top Center: Clock, Weather, Speedo, Boss Bar & Distress Rescue Alert (each individually adjustable!) -->
         <div class="hud-tc">
-          <div class="clock-pill" id="btn-open-mausam" role="button" aria-label="Time and weather">
+          <div class="clock-pill cust-btn" data-ctrl="clock" id="btn-open-mausam" role="button" aria-label="Time and weather">
             <span id="hud-w-icon" class="mini-icon">${ICONS.sun}</span>
             <span id="hud-clock">Day 1 • 7:30 AM • Subah</span>
             <span id="hud-weather-tag" class="w-tag">Sunny</span>
           </div>
-          <div id="hud-speedo" class="speedo-pill" style="display:none">0 km/h</div>
-          <div id="hud-distress-pill" class="distress-pill" style="display:none" role="button">
+          <div id="hud-speedo" class="speedo-pill cust-btn" data-ctrl="speedo" style="display:none">0 km/h</div>
+          <div id="hud-distress-pill" class="distress-pill cust-btn" data-ctrl="distress" style="display:none" role="button">
             <span class="mini-icon">${ICONS.alert}</span>
             <span id="distress-text">BACHAO!</span>
           </div>
-          <div id="hud-badmash-bar" class="badmash-bar" style="display:none">
+          <div id="hud-badmash-bar" class="badmash-bar cust-btn" data-ctrl="boss_bar" style="display:none">
             <span id="bm-name">Kallu Badmash</span>
             <div class="bm-track"><i id="bm-fill"></i></div>
           </div>
-          <div id="hud-waypoint-pill" class="waypoint-pill" style="display:none">
+          <div id="hud-waypoint-pill" class="waypoint-pill cust-btn" data-ctrl="waypoint" style="display:none">
             <span id="hud-wp-text">Waypoint</span>
             <button id="btn-clear-wp" aria-label="Clear waypoint">${ICONS.close}</button>
           </div>
@@ -185,20 +186,20 @@ export class VillageHUD {
         <!-- Toast pinned safely at bottom-center -->
         <div id="hud-toast" class="hud-toast" style="display:none"></div>
 
-        <!-- Top Right: Audio/Voice/Settings/Life/Pause + Minimap + Live Preset Badge -->
+        <!-- Top Right: Audio/Voice/Settings/Life/Pause + Minimap + Live Preset Badge (each individually adjustable!) -->
         <div class="hud-tr">
           <div class="tr-btns">
-            <button id="btn-speech" class="icon-btn" title="Voice Dialogue ON/OFF">${ICONS.mic}</button>
-            <button id="btn-mute" class="icon-btn" title="Audio Mute">${ICONS.volume}</button>
-            <button id="btn-settings" class="icon-btn accent-gear" title="Graphics, FPS, Color & Buttons">${ICONS.gear}</button>
-            <button id="btn-life-quick" class="icon-btn" title="Zindagi & Family">${ICONS.user}</button>
-            <button id="btn-pause" class="icon-btn" title="Pause">${ICONS.pause}</button>
+            <button id="btn-speech" class="icon-btn cust-btn" data-ctrl="btn_speech" title="Voice Dialogue ON/OFF">${ICONS.mic}</button>
+            <button id="btn-mute" class="icon-btn cust-btn" data-ctrl="btn_mute" title="Audio Mute">${ICONS.volume}</button>
+            <button id="btn-settings" class="icon-btn accent-gear cust-btn" data-ctrl="btn_settings" title="Graphics, FPS, Color & Buttons">${ICONS.gear}</button>
+            <button id="btn-life-quick" class="icon-btn cust-btn" data-ctrl="btn_life" title="Zindagi & Family">${ICONS.user}</button>
+            <button id="btn-pause" class="icon-btn cust-btn" data-ctrl="btn_pause" title="Pause">${ICONS.pause}</button>
           </div>
-          <div class="minimap-wrap" id="btn-open-map" role="button" aria-label="Open village map">
+          <div class="minimap-wrap cust-btn" data-ctrl="minimap" id="btn-open-map" role="button" aria-label="Open village map">
             <canvas id="minimap-canvas" width="128" height="128"></canvas>
             <div class="minimap-label">${ICONS.map} Map</div>
           </div>
-          <div class="fps-tag" id="hud-fps">Ultra • 60 FPS</div>
+          <div class="fps-tag cust-btn" data-ctrl="fps_tag" id="hud-fps">Ultra • 60 FPS</div>
         </div>
 
         <!-- Busy Progress Bar -->
@@ -260,41 +261,42 @@ export class VillageHUD {
           </button>
         </div>
 
-        <!-- Dedicated Vehicle Driving Control Panel (auto-replaces combat controls when driving!) -->
+        <!-- Dedicated Vehicle Driving Control Panel (EVERY button individually adjustable!) -->
         <div id="drive-panel" class="drive-panel" style="display:none">
-          <div id="drive-steer-group" class="drive-steer cust-btn" data-ctrl="drive_steer">
-            <button id="btn-drv-left" class="drv-btn steer" title="Steer Left (A)">${ICONS.arrowL}<span>Left</span></button>
-            <button id="btn-drv-right" class="drv-btn steer" title="Steer Right (D)">${ICONS.arrowR}<span>Right</span></button>
+          <div id="drive-steer-group" class="drive-steer">
+            <button id="btn-drv-left" class="drv-btn steer cust-btn" data-ctrl="drv_left" title="Steer Left (A)">${ICONS.arrowL}<span>Left</span></button>
+            <button id="btn-drv-right" class="drv-btn steer cust-btn" data-ctrl="drv_right" title="Steer Right (D)">${ICONS.arrowR}<span>Right</span></button>
           </div>
-          <div id="drive-pedals-group" class="drive-pedals cust-btn" data-ctrl="drive_pedals">
+          <div id="drive-pedals-group" class="drive-pedals">
             <div class="drv-top-utils">
-              <button id="btn-drv-light" class="drv-util" title="Headlight Mode (L)">${ICONS.lamp}<span id="lbl-drv-light">AUTO</span></button>
-              <button id="btn-drv-horn" class="drv-util" title="Horn (B)">${ICONS.bell}<span>Horn</span></button>
-              <button id="btn-drv-garage" class="drv-util" title="Garage & Fuel (G)">${ICONS.bike}<span>Garage</span></button>
-              <button id="btn-drv-exit" class="drv-util exit" title="Exit Vehicle (F)">${ICONS.close}<span>Exit</span></button>
+              <button id="btn-drv-light" class="drv-util cust-btn" data-ctrl="drv_light" title="Headlight Mode (L)">${ICONS.lamp}<span id="lbl-drv-light">AUTO</span></button>
+              <button id="btn-drv-horn" class="drv-util cust-btn" data-ctrl="drv_horn" title="Horn (B)">${ICONS.bell}<span>Horn</span></button>
+              <button id="btn-drv-garage" class="drv-util cust-btn" data-ctrl="drv_garage" title="Garage & Fuel (G)">${ICONS.bike}<span>Garage</span></button>
+              <button id="btn-drv-exit" class="drv-util exit cust-btn" data-ctrl="drv_exit" title="Exit Vehicle (F)">${ICONS.close}<span>Exit</span></button>
             </div>
             <div class="drv-boost-row">
-              <button id="btn-drv-boost" class="drv-btn boost" title="Nitro Boost (Shift)">
+              <button id="btn-drv-boost" class="drv-btn boost cust-btn" data-ctrl="drv_boost" title="Nitro Boost (Shift)">
                 ${ICONS.bolt}<span>BOOST</span>
                 <div class="boost-track"><i id="boost-fill"></i></div>
               </button>
             </div>
             <div class="drv-ud-row">
-              <button id="btn-drv-brake" class="drv-btn brake" title="Brake / Reverse (S)">${ICONS.arrowD}<span>Brake</span></button>
-              <button id="btn-drv-gas" class="drv-btn gas" title="Accelerator / Up (W)">${ICONS.arrowU}<span>Race</span></button>
+              <button id="btn-drv-brake" class="drv-btn brake cust-btn" data-ctrl="drv_brake" title="Brake / Reverse (S)">${ICONS.arrowD}<span>Brake</span></button>
+              <button id="btn-drv-gas" class="drv-btn gas cust-btn" data-ctrl="drv_gas" title="Accelerator / Up (W)">${ICONS.arrowU}<span>Race</span></button>
             </div>
           </div>
         </div>
 
-        <!-- Live Custom Button Layout Editor Toolbar -->
+        <!-- Live Custom Button & Full HUD Layout Editor Toolbar -->
         <div id="layout-editor-bar" class="layout-editor-bar" style="display:none">
-          <div class="leb-title">Drag Buttons • <b id="leb-selected">Action</b></div>
+          <div class="leb-title">Drag Any Element • <select id="leb-select" class="leb-select"></select></div>
           <div class="leb-sliders">
-            <label>Size <input id="leb-scale" type="range" min="70" max="140" value="100" /></label>
-            <label>Opacity <input id="leb-opacity" type="range" min="40" max="100" value="100" /></label>
+            <label>Size <b id="leb-scale-val">100%</b> <input id="leb-scale" type="range" min="50" max="180" value="100" /></label>
+            <label>Opacity <b id="leb-op-val">100%</b> <input id="leb-opacity" type="range" min="25" max="100" value="100" /></label>
           </div>
           <div class="leb-actions">
-            <button id="leb-reset" class="mini-btn">Reset</button>
+            <button id="leb-reset-one" class="mini-btn">Reset One</button>
+            <button id="leb-reset" class="mini-btn">Reset All</button>
             <button id="leb-cancel" class="mini-btn">Cancel</button>
             <button id="leb-save" class="mini-btn go">Save Layout</button>
           </div>
@@ -444,18 +446,50 @@ export class VillageHUD {
       }
     });
 
-    // Layout editor toolbar controls
+    // Suppress normal HUD button clicks anywhere outside toolbar while arranging elements
+    this.root.addEventListener(
+      'click',
+      (e) => {
+        if (this.editingLayout && !(e.target as HTMLElement)?.closest('#layout-editor-bar')) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      true,
+    );
+
+    // Layout editor toolbar controls (ALL 35 individual buttons & HUD widgets!)
+    const selEl = this.root.querySelector('#leb-select') as HTMLSelectElement;
+    (Object.keys(BUTTON_LABELS) as CustomizableBtnId[]).forEach((id) => {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = BUTTON_LABELS[id];
+      selEl.appendChild(opt);
+    });
+    selEl.addEventListener('change', () => {
+      this.selectedBtnId = selEl.value as CustomizableBtnId;
+      this.highlightSelectedCtrl();
+      this.syncEditorSliders();
+    });
+
     const scaleSlider = this.root.querySelector('#leb-scale') as HTMLInputElement;
     const opSlider = this.root.querySelector('#leb-opacity') as HTMLInputElement;
     scaleSlider.addEventListener('input', () => {
       const cur = this.getDraftItem(this.selectedBtnId);
       cur.scale = Number(scaleSlider.value) / 100;
+      (this.root.querySelector('#leb-scale-val') as HTMLElement).textContent = `${scaleSlider.value}%`;
       this.applyLayoutStyles(this.draftLayout);
     });
     opSlider.addEventListener('input', () => {
       const cur = this.getDraftItem(this.selectedBtnId);
       cur.opacity = Number(opSlider.value) / 100;
+      (this.root.querySelector('#leb-op-val') as HTMLElement).textContent = `${opSlider.value}%`;
       this.applyLayoutStyles(this.draftLayout);
+    });
+    this.root.querySelector('#leb-reset-one')!.addEventListener('click', () => {
+      delete this.draftLayout[this.selectedBtnId];
+      this.applyLayoutStyles(this.draftLayout);
+      this.syncEditorSliders();
     });
     this.root.querySelector('#leb-save')!.addEventListener('click', () => {
       this.engine.saveButtonLayout({ ...this.draftLayout });
@@ -471,7 +505,7 @@ export class VillageHUD {
       this.exitLayoutEditor();
     });
 
-    // Drag-to-reposition bindings for every .cust-btn when editingLayout is active!
+    // Drag-to-reposition bindings for every .cust-btn (35 individual widgets & buttons!)
     this.root.querySelectorAll('.cust-btn').forEach((el) => {
       const htmlEl = el as HTMLElement;
       const id = htmlEl.dataset.ctrl as CustomizableBtnId;
@@ -485,8 +519,7 @@ export class VillageHUD {
           const item = this.getDraftItem(id);
           this.dragBtn = { id, startX: e.clientX, startY: e.clientY, origDx: item.dx, origDy: item.dy };
           htmlEl.setPointerCapture?.(e.pointerId);
-          this.root.querySelectorAll('.cust-btn').forEach((n) => n.classList.remove('selected-edit'));
-          htmlEl.classList.add('selected-edit');
+          this.highlightSelectedCtrl();
           this.syncEditorSliders();
         },
         true,
@@ -517,6 +550,13 @@ export class VillageHUD {
     });
   }
 
+  private highlightSelectedCtrl(): void {
+    this.root.querySelectorAll('.cust-btn').forEach((n) => {
+      const match = (n as HTMLElement).dataset.ctrl === this.selectedBtnId;
+      n.classList.toggle('selected-edit', match);
+    });
+  }
+
   private getDraftItem(id: CustomizableBtnId): ButtonLayoutItem {
     if (!this.draftLayout[id]) {
       this.draftLayout[id] = { dx: 0, dy: 0, scale: 1, opacity: 1 };
@@ -525,10 +565,17 @@ export class VillageHUD {
   }
 
   private syncEditorSliders(): void {
-    (this.root.querySelector('#leb-selected') as HTMLElement).textContent = BUTTON_LABELS[this.selectedBtnId];
+    const selEl = this.root.querySelector('#leb-select') as HTMLSelectElement | null;
+    if (selEl) selEl.value = this.selectedBtnId;
     const item = this.getDraftItem(this.selectedBtnId);
-    (this.root.querySelector('#leb-scale') as HTMLInputElement).value = `${Math.round(item.scale * 100)}`;
-    (this.root.querySelector('#leb-opacity') as HTMLInputElement).value = `${Math.round(item.opacity * 100)}`;
+    const scPct = Math.round(item.scale * 100);
+    const opPct = Math.round(item.opacity * 100);
+    (this.root.querySelector('#leb-scale') as HTMLInputElement).value = `${scPct}`;
+    (this.root.querySelector('#leb-opacity') as HTMLInputElement).value = `${opPct}`;
+    const scVal = this.root.querySelector('#leb-scale-val') as HTMLElement | null;
+    const opVal = this.root.querySelector('#leb-op-val') as HTMLElement | null;
+    if (scVal) scVal.textContent = `${scPct}%`;
+    if (opVal) opVal.textContent = `${opPct}%`;
   }
 
   public enterLayoutEditor(): void {
@@ -538,11 +585,15 @@ export class VillageHUD {
     this.draftLayout = JSON.parse(JSON.stringify(this.lastSnap.settings.buttonLayout || {}));
     this.root.querySelector('#game-hud')!.classList.add('editing-layout');
     (this.root.querySelector('#layout-editor-bar') as HTMLElement).style.display = 'flex';
-    // Show both foot & driving groups so user can arrange everything!
+    // Show both foot & driving groups AND optional pills so user can arrange every single item!
     (this.root.querySelector('#foot-controls') as HTMLElement).style.display = 'flex';
     (this.root.querySelector('#joy-zone') as HTMLElement).style.display = 'flex';
     (this.root.querySelector('#drive-panel') as HTMLElement).style.display = 'block';
-    this.selectedBtnId = 'action';
+    ['#btn-heal', '#hud-speedo', '#hud-distress-pill', '#hud-badmash-bar', '#hud-waypoint-pill'].forEach((s) => {
+      this.root.querySelector(s)?.classList.add('edit-preview');
+    });
+    this.selectedBtnId = 'profile';
+    this.highlightSelectedCtrl();
     this.syncEditorSliders();
   }
 
@@ -551,6 +602,7 @@ export class VillageHUD {
     this.dragBtn = null;
     this.root.querySelector('#game-hud')!.classList.remove('editing-layout');
     this.root.querySelectorAll('.cust-btn').forEach((n) => n.classList.remove('selected-edit'));
+    this.root.querySelectorAll('.edit-preview').forEach((n) => n.classList.remove('edit-preview'));
     (this.root.querySelector('#layout-editor-bar') as HTMLElement).style.display = 'none';
   }
 
@@ -1015,7 +1067,11 @@ export class VillageHUD {
       this.lastAnimalKey = '';
     }
 
-    if (this.minimapCanvas) this.drawMap(this.minimapCanvas, snap, 128, false);
+    const nowMs = performance.now();
+    if (this.minimapCanvas && nowMs - this.lastMinimapTs >= 220) {
+      this.lastMinimapTs = nowMs;
+      this.drawMap(this.minimapCanvas, snap, 128, false);
+    }
 
     const p5Key = `${this.kiranaTab}_${this.missionTab}_${snap.inTemplateInterior ? 1 : 0}_${snap.karma}_${Math.round(snap.stats.happiness)}_${snap.outfit?.outfitId ?? ''}_${snap.outfit?.hairId ?? ''}_${snap.activeEvent?.id ?? ''}_${snap.inventory.dhaan}_${snap.inventory.gehun}_${snap.inventory.sarson}_${snap.inventory.makka}_${snap.inventory.milk}_${snap.inventory.eggs ?? 0}_${snap.inventory.litti}_${snap.inventory.sattu}_${snap.transactions?.length ?? 0}_${snap.dailyMissions?.map((d) => `${d.progress}${d.completed ? 1 : 0}`).join('') ?? ''}`;
     const vKey = `${snap.activeVehicle?.id ?? ''}_${snap.garageVehicles?.map((v) => `${v.owned ? 1 : 0}:${v.color}:${v.fuel}:${v.condition}:${v.upgrades.engine}${v.upgrades.brakes}${v.upgrades.tank}${v.upgrades.body}`).join('|') ?? ''}`;
@@ -1120,7 +1176,7 @@ export class VillageHUD {
     if (snap.shopMode === 'settings') {
       const s: GameSettings = snap.settings;
       const gKeys: GraphicsMode[] = ['smooth', 'balanced', 'ultra', 'ultra_extreme'];
-      const fKeys: FpsMode[] = ['battery', 'medium', 'high', 'ultra', 'extreme', 'extreme_plus', 'ultra_120'];
+      const fKeys: FpsMode[] = ['battery', 'medium', 'high', 'ultra', 'extreme', 'extreme_plus', 'ultra_120', 'ultra_144'];
       const cKeys: ColorMode[] = ['classic', 'colorful', 'realistic', 'soft', 'movie'];
       const hKeys: HeadlightMode[] = ['auto', 'low', 'high', 'off'];
 

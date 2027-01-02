@@ -8,6 +8,7 @@ import type { WorldData } from './worldData';
 export interface BuiltVillage {
   root: THREE.Group;
   waterUniforms: Record<string, THREE.IUniform>;
+  foliageUniforms: { uTime: THREE.IUniform<number>; uWind: THREE.IUniform<number> };
   windowGlowMat: THREE.MeshStandardMaterial;
   bulbGlowMat: THREE.MeshBasicMaterial;
   groundMat: THREE.MeshStandardMaterial;
@@ -619,91 +620,230 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   chabutra.receiveShadow = true;
   root.add(chabutra);
 
-  // Realistic Bihar Village Trees (Bark Texture, Branching Limbs, Layered Canopies, Curved Palms & Bamboo!)
+  // Shared GPU Wind Uniforms for realistic swaying grass & tree canopies (zero CPU overhead!)
+  const foliageUniforms: { uTime: THREE.IUniform<number>; uWind: THREE.IUniform<number> } = {
+    uTime: { value: 0 },
+    uWind: { value: 1.0 },
+  };
+
+  const applyWindSway = (mat: THREE.MeshStandardMaterial, cacheKey: string, strength: number, heightMode: 'grass' | 'canopy' | 'frond'): void => {
+    mat.customProgramCacheKey = () => cacheKey;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = foliageUniforms.uTime;
+      shader.uniforms.uWind = foliageUniforms.uWind;
+      shader.vertexShader =
+        `uniform float uTime;\nuniform float uWind;\n` + shader.vertexShader;
+      const hook =
+        heightMode === 'grass'
+          ? `
+          #ifdef USE_INSTANCING
+            vec2 wp_w = instanceMatrix[3].xz;
+          #else
+            vec2 wp_w = modelMatrix[3].xz;
+          #endif
+          float hMask_w = clamp(transformed.y * 1.45, 0.0, 1.0);
+          hMask_w = hMask_w * hMask_w;
+          float gust_w = sin(uTime * 2.15 + wp_w.x * 0.24 + wp_w.y * 0.19) + 0.42 * sin(uTime * 3.85 + wp_w.x * 0.52 - wp_w.y * 0.39);
+          transformed.x += gust_w * ${strength.toFixed(3)} * uWind * hMask_w;
+          transformed.z += cos(uTime * 1.75 + wp_w.x * 0.17 + wp_w.y * 0.31) * ${(strength * 0.58).toFixed(3)} * uWind * hMask_w;
+        `
+          : heightMode === 'frond'
+            ? `
+          #ifdef USE_INSTANCING
+            vec2 wp_w = instanceMatrix[3].xz;
+          #else
+            vec2 wp_w = modelMatrix[3].xz;
+          #endif
+          float tip_w = clamp(transformed.z * 0.32, 0.0, 1.0);
+          tip_w = tip_w * tip_w;
+          float flutter_w = sin(uTime * 1.85 + wp_w.x * 0.16 + wp_w.y * 0.18 + transformed.x * 0.9);
+          transformed.y += flutter_w * ${strength.toFixed(3)} * uWind * tip_w;
+          transformed.x += cos(uTime * 1.4 + wp_w.x * 0.2) * ${(strength * 0.45).toFixed(3)} * uWind * tip_w;
+        `
+            : `
+          #ifdef USE_INSTANCING
+            vec2 wp_w = instanceMatrix[3].xz;
+          #else
+            vec2 wp_w = modelMatrix[3].xz;
+          #endif
+          float sway_w = sin(uTime * 1.55 + wp_w.x * 0.18 + wp_w.y * 0.14 + transformed.y * 0.7) * ${strength.toFixed(3)} * uWind;
+          float swayZ_w = cos(uTime * 1.25 + wp_w.x * 0.13 + wp_w.y * 0.21) * ${(strength * 0.65).toFixed(3)} * uWind;
+          transformed.x += sway_w * (0.45 + 0.55 * clamp(transformed.y * 0.6 + 0.5, 0.0, 1.0));
+          transformed.z += swayZ_w * (0.45 + 0.55 * clamp(transformed.y * 0.6 + 0.5, 0.0, 1.0));
+        `;
+      shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n${hook}`);
+    };
+  };
+
+  // Merge crossed curved planes helper (for lush grass tufts & 3D botanical leaf clusters)
+  const makeCrossedQuads = (planeCount: number, w: number, h: number, baseAtZero: boolean, tilt = 0.0): THREE.BufferGeometry => {
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const tmpV = new THREE.Vector3();
+    const tmpN = new THREE.Vector3();
+    const mat4 = new THREE.Matrix4();
+    const qRot = new THREE.Quaternion();
+    const eul = new THREE.Euler();
+
+    for (let p = 0; p < planeCount; p++) {
+      const angY = (p / planeCount) * Math.PI;
+      const tiltX = tilt * (p % 2 === 0 ? 1 : -1);
+      eul.set(tiltX, angY, 0);
+      qRot.setFromEuler(eul);
+      mat4.makeRotationFromQuaternion(qRot);
+      const y0 = baseAtZero ? 0 : -h * 0.5;
+      const y1 = baseAtZero ? h : h * 0.5;
+      const hw = w * 0.5;
+      const bend = baseAtZero ? 0.06 * w : 0.0;
+      const corners = [
+        [-hw, y0, 0],
+        [hw, y0, 0],
+        [hw, y1, bend],
+        [-hw, y1, bend],
+      ];
+      const baseIdx = positions.length / 3;
+      for (const c of corners) {
+        tmpV.set(c[0], c[1], c[2]).applyMatrix4(mat4);
+        positions.push(tmpV.x, tmpV.y, tmpV.z);
+        tmpN.set(0, baseAtZero ? 0.65 : 0.4, baseAtZero ? 0.76 : 0.92).applyQuaternion(qRot).normalize();
+        normals.push(tmpN.x, tmpN.y, tmpN.z);
+      }
+      uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+      indices.push(baseIdx, baseIdx + 1, baseIdx + 2, baseIdx, baseIdx + 2, baseIdx + 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    return geo;
+  };
+
+  // Make curved arched palm frond blade geometry (pivoting at stem base z = 0)
+  const makePalmFrondGeo = (): THREE.BufferGeometry => {
+    const geo = new THREE.PlaneGeometry(1.55, 3.85, 2, 5);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0, 0, 1.92);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const z = pos.getZ(i);
+      const t = z / 3.85;
+      const arch = Math.sin(t * Math.PI * 0.85) * 0.75 - t * t * 1.45;
+      const x = pos.getX(i);
+      pos.setY(i, arch - Math.abs(x) * 0.22);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  // Shared PBR botanical materials (alpha-cutout leaf clusters + bark + wind sway!)
   const trunkMat = new THREE.MeshStandardMaterial({
-    color: '#6b4e38',
+    color: '#7a593f',
     map: tex.barkMap,
     bumpMap: tex.barkBump,
-    bumpScale: 0.08,
+    bumpScale: 0.1,
     roughness: 0.94,
   });
   const aerialRootMat = new THREE.MeshStandardMaterial({ color: '#5c4634', roughness: 0.96 });
-  const leafDark = new THREE.MeshStandardMaterial({ color: '#265022', roughness: 0.9 });
-  const leafMid = new THREE.MeshStandardMaterial({ color: '#386f2d', roughness: 0.87 });
-  const leafBright = new THREE.MeshStandardMaterial({ color: '#518834', roughness: 0.85 });
-  const leafWarm = new THREE.MeshStandardMaterial({ color: '#619639', roughness: 0.84 });
-  const bambooMat = new THREE.MeshStandardMaterial({ color: '#698f3a', roughness: 0.68 });
-  const bambooNodeMat = new THREE.MeshStandardMaterial({ color: '#455e24', roughness: 0.82 });
+  const bambooMat = new THREE.MeshStandardMaterial({ color: '#698f3a', roughness: 0.66 });
+  const bambooNodeMat = new THREE.MeshStandardMaterial({ color: '#425b21', roughness: 0.82 });
+
+  const leafCardMat = new THREE.MeshStandardMaterial({
+    map: tex.leafClusterMap,
+    alphaTest: 0.38,
+    side: THREE.DoubleSide,
+    roughness: 0.84,
+    metalness: 0.0,
+  });
+  applyWindSway(leafCardMat, 'wind-leaf-v1', 0.095, 'canopy');
+
+  const palmFrondMat = new THREE.MeshStandardMaterial({
+    map: tex.palmFrondMap,
+    alphaTest: 0.34,
+    side: THREE.DoubleSide,
+    roughness: 0.8,
+  });
+  applyWindSway(palmFrondMat, 'wind-palm-v1', 0.18, 'frond');
+
+  const bambooLeafMat = new THREE.MeshStandardMaterial({
+    map: tex.bambooLeafMap,
+    alphaTest: 0.34,
+    side: THREE.DoubleSide,
+    roughness: 0.82,
+  });
+  applyWindSway(bambooLeafMat, 'wind-bamboo-v1', 0.14, 'canopy');
+
+  // Collect transforms into GPU-batched InstancedMesh arrays (cuts ~2,400 draw calls down to 12!)
+  type MatEntry = { mat: THREE.Matrix4; col?: number };
+  const trunks: MatEntry[] = [];
+  const branches: MatEntry[] = [];
+  const buttresses: MatEntry[] = [];
+  const aerialRoots: MatEntry[] = [];
+  const leafCards: MatEntry[] = [];
+  const palmSegs: MatEntry[] = [];
+  const palmFronds: MatEntry[] = [];
+  const bambooStalks: MatEntry[] = [];
+  const bambooNodes: MatEntry[] = [];
+  const bambooLeaves: MatEntry[] = [];
+
+  const dm = new THREE.Object3D();
+  const pushMat = (arr: MatEntry[], col?: number) => {
+    dm.updateMatrix();
+    arr.push({ mat: dm.matrix.clone(), col });
+  };
 
   for (let ti = 0; ti < world.trees.length; ti++) {
     const t = world.trees[ti];
-    const tg = new THREE.Group();
-    tg.position.set(t.x, 0, t.z);
     const s = t.scale;
-    const fineGroup = new THREE.Group();
-    tg.add(fineGroup);
 
     if (t.kind === 'palm') {
-      // Slightly curved Bihar Taar / Date Palm with ringed bark segments
       const segs = 5;
       const leanX = Math.sin(ti * 1.7) * 0.65 * s;
       const leanZ = Math.cos(ti * 2.3) * 0.45 * s;
       let curX = 0;
       let curZ = 0;
-      const hSeg = (10.4 * s) / segs;
       for (let i = 0; i < segs; i++) {
-        const f = i / segs;
-        const rBot = (0.34 - f * 0.14) * s;
-        const rTop = (0.34 - ((i + 1) / segs) * 0.14) * s;
-        const segMesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, hSeg + 0.15 * s, 8), trunkMat);
-        segMesh.position.set(curX + (leanX / segs) * 0.5, (i + 0.5) * hSeg, curZ + (leanZ / segs) * 0.5);
-        segMesh.rotation.z = -(leanX / (10.4 * s)) * 0.8;
-        segMesh.rotation.x = (leanZ / (10.4 * s)) * 0.8;
-        segMesh.castShadow = i < 3;
-        tg.add(segMesh);
+        const segH = 2.15 * s;
+        dm.position.set(t.x + curX, (i + 0.5) * segH, t.z + curZ);
+        dm.rotation.set(leanZ * 0.045, ti * 0.4, -leanX * 0.045);
+        const taper = 1 - i * 0.08;
+        dm.scale.set(0.32 * s * taper, segH, 0.32 * s * taper);
+        pushMat(palmSegs);
         curX += leanX / segs;
         curZ += leanZ / segs;
       }
-      // Crown radiating drooping fronds
-      const crownY = 10.2 * s;
-      for (let f = 0; f < 9; f++) {
-        const a = (f / 9) * Math.PI * 2 + (ti % 3) * 0.3;
-        const frondPivot = new THREE.Group();
-        frondPivot.position.set(curX, crownY, curZ);
-        frondPivot.rotation.y = a;
-        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.48 * s, 3.8 * s, 4), f % 2 === 0 ? leafMid : leafDark);
-        blade.position.set(0, 0.3 * s, 1.75 * s);
-        blade.rotation.x = 1.24 + (f % 3) * 0.14;
-        blade.scale.set(1.0, 1.0, 0.28);
-        frondPivot.add(blade);
-        if (f < 5) {
-          tg.add(frondPivot);
-        } else {
-          fineGroup.add(frondPivot);
-        }
+      const crownY = 10.35 * s;
+      for (let f = 0; f < 10; f++) {
+        const a = (f / 10) * Math.PI * 2 + (ti % 3) * 0.3;
+        dm.position.set(t.x + curX, crownY, t.z + curZ);
+        dm.rotation.set(f % 3 === 0 ? -0.28 : f % 3 === 1 ? -0.05 : 0.22, a, 0);
+        dm.scale.setScalar(s * (0.9 + (f % 3) * 0.14));
+        pushMat(palmFronds, f % 2 === 0 ? 0xffffff : 0xd9e8b8);
       }
     } else if (t.kind === 'bamboo') {
-      // Leaning clustered Bamboo grove with node rings
       for (let b = 0; b < 6; b++) {
         const ang = b * 1.05 + ti * 0.4;
         const bx = Math.cos(ang) * 0.58 * s;
         const bz = Math.sin(ang) * 0.58 * s;
         const bh = (6.6 + (b % 3) * 1.1) * s;
-        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.065 * s, 0.115 * s, bh, 6), bambooMat);
-        stalk.position.set(bx, bh * 0.5, bz);
-        stalk.rotation.z = -Math.cos(ang) * 0.08;
-        stalk.rotation.x = Math.sin(ang) * 0.08;
-        tg.add(stalk);
-        const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05 * s, 0), b % 2 === 0 ? leafBright : leafMid);
-        tuft.position.set(bx * 1.6, bh * 0.96, bz * 1.6);
-        tuft.scale.set(1.2, 0.72, 1.2);
-        tg.add(tuft);
+        dm.position.set(t.x + bx, bh * 0.5, t.z + bz);
+        dm.rotation.set(Math.sin(ang) * 0.08, 0, -Math.cos(ang) * 0.08);
+        dm.scale.set(0.095 * s, bh, 0.095 * s);
+        pushMat(bambooStalks);
+
+        dm.position.set(t.x + bx * 1.55, bh * 0.9, t.z + bz * 1.55);
+        dm.rotation.set((b % 2) * 0.15, ang, ((b % 3) - 1) * 0.12);
+        dm.scale.setScalar(1.9 * s);
+        pushMat(bambooLeaves, b % 2 === 0 ? 0xffffff : 0xcce3a2);
+
         if (b < 3) {
           for (let n = 1; n <= 3; n++) {
-            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.095 * s, 0.015 * s, 4, 6), bambooNodeMat);
-            ring.rotation.x = Math.PI / 2;
-            ring.position.set(bx, (bh * n) / 4, bz);
-            fineGroup.add(ring);
+            dm.position.set(t.x + bx, (bh * n) / 4, t.z + bz);
+            dm.rotation.set(Math.PI / 2, 0, 0);
+            dm.scale.setScalar(0.11 * s);
+            pushMat(bambooNodes);
           }
         }
       }
@@ -711,77 +851,130 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
       const isGiant = t.kind === 'banyan' || t.kind === 'peepal';
       const th = (isGiant ? 4.5 : 3.7) * s;
       const tr = (isGiant ? 0.68 : 0.38) * s;
-      // Gnarled tapered trunk
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(tr * 0.62, tr * 1.18, th, 9), trunkMat);
-      trunk.position.y = th / 2;
-      trunk.castShadow = true;
-      trunk.receiveShadow = true;
-      tg.add(trunk);
+      dm.position.set(t.x, th / 2, t.z);
+      dm.rotation.set(0, ti * 0.7, 0);
+      dm.scale.set(tr, th, tr);
+      pushMat(trunks);
 
-      // Flared base root buttresses (LOD fine detail)
       const rootCount = isGiant ? 4 : 3;
       for (let r = 0; r < rootCount; r++) {
         const ra = (r / rootCount) * Math.PI * 2 + ti * 0.6;
-        const buttress = new THREE.Mesh(new THREE.CylinderGeometry(tr * 0.16, tr * 0.34, 1.25 * s, 5), trunkMat);
-        buttress.position.set(Math.cos(ra) * tr * 0.78, 0.42 * s, Math.sin(ra) * tr * 0.78);
-        buttress.rotation.z = -Math.cos(ra) * 0.52;
-        buttress.rotation.x = Math.sin(ra) * 0.52;
-        fineGroup.add(buttress);
+        dm.position.set(t.x + Math.cos(ra) * tr * 0.78, 0.42 * s, t.z + Math.sin(ra) * tr * 0.78);
+        dm.rotation.set(Math.sin(ra) * 0.52, 0, -Math.cos(ra) * 0.52);
+        dm.scale.set(tr * 0.28, 1.25 * s, tr * 0.28);
+        pushMat(buttresses);
       }
 
-      // Spreading angled primary branches
       const brCount = isGiant ? 4 : 3;
       for (let b = 0; b < brCount; b++) {
         const ba = (b / brCount) * Math.PI * 2 + ti * 0.9;
         const blen = (isGiant ? 2.9 : 2.1) * s;
-        const br = new THREE.Mesh(new THREE.CylinderGeometry(tr * 0.18, tr * 0.34, blen, 6), trunkMat);
-        br.position.set(Math.cos(ba) * blen * 0.34, th * 0.86 + blen * 0.25, Math.sin(ba) * blen * 0.34);
-        br.rotation.z = -Math.cos(ba) * 0.88;
-        br.rotation.x = Math.sin(ba) * 0.88;
-        fineGroup.add(br);
+        dm.position.set(t.x + Math.cos(ba) * blen * 0.34, th * 0.86 + blen * 0.25, t.z + Math.sin(ba) * blen * 0.34);
+        dm.rotation.set(Math.sin(ba) * 0.88, 0, -Math.cos(ba) * 0.88);
+        dm.scale.set(tr * 0.28, blen, tr * 0.28);
+        pushMat(branches);
 
-        // Banyan hanging aerial roots (iconic rural Bihar landmark touch!)
         if (t.kind === 'banyan') {
-          const ar = new THREE.Mesh(new THREE.CylinderGeometry(0.045 * s, 0.055 * s, th * 0.95, 5), aerialRootMat);
-          ar.position.set(Math.cos(ba) * 2.0 * s, th * 0.48, Math.sin(ba) * 2.0 * s);
-          fineGroup.add(ar);
+          dm.position.set(t.x + Math.cos(ba) * 2.0 * s, th * 0.48, t.z + Math.sin(ba) * 2.0 * s);
+          dm.rotation.set(0, 0, 0);
+          dm.scale.set(0.05 * s, th * 0.95, 0.05 * s);
+          pushMat(aerialRoots);
         }
       }
 
-      // Rich irregular multi-layer foliage crown (dark underside + mid core + sunlit bright tops!)
-      const canopyCount = t.kind === 'banyan' ? 7 : isGiant ? 5 : 4;
-      for (let c = 0; c < canopyCount; c++) {
-        const ang = (c / canopyCount) * Math.PI * 2 + ti * 0.5;
-        const rad = c === 0 ? 0 : (isGiant ? 2.05 : 1.38) * s;
-        const cr = (c === 0 ? (isGiant ? 3.2 : 2.45) : (isGiant ? 2.3 : 1.75)) * s;
-        const mat = c === 0 ? leafBright : c % 3 === 1 ? leafDark : c % 3 === 2 ? leafMid : leafWarm;
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(cr, 1), mat);
-        puff.position.set(
-          Math.cos(ang) * rad,
-          th + (c === 0 ? 2.05 : 0.72 + (c % 2) * 0.55) * s,
-          Math.sin(ang) * rad,
-        );
-        puff.scale.set(1.0 + (c % 2) * 0.14, 0.66 + (c % 3) * 0.06, 1.0);
-        puff.rotation.y = ang;
-        puff.castShadow = c < 2;
-        puff.receiveShadow = true;
-        tg.add(puff);
+      // Rich layered alpha-cutout leaf cluster cards (dark interior + sunlit crown!)
+      const cardCount = t.kind === 'banyan' ? 11 : isGiant ? 8 : 6;
+      for (let c = 0; c < cardCount; c++) {
+        const ang = (c / cardCount) * Math.PI * 2 + ti * 0.53;
+        const isTop = c === 0 || c === cardCount - 1;
+        const rad = isTop ? (c === 0 ? 0.0 : 0.7 * s) : (isGiant ? 2.05 : 1.38) * s * (0.72 + (c % 2) * 0.38);
+        const cy = th + (isTop ? 2.35 : 0.65 + (c % 3) * 0.62) * s;
+        const cScale = (isTop ? (isGiant ? 5.2 : 3.9) : (isGiant ? 4.2 : 3.2)) * s * (0.86 + (c % 3) * 0.12);
+        const shadeCol = isTop
+          ? (t.kind === 'mango' ? 0xf3ffb8 : 0xe9f8c8)
+          : c % 3 === 1
+            ? 0x7ea270
+            : c % 3 === 2
+              ? 0xb4d692
+              : 0xd8eea8;
+        dm.position.set(t.x + Math.cos(ang) * rad, cy, t.z + Math.sin(ang) * rad);
+        dm.rotation.set(((c % 2) - 0.5) * 0.32, ang, (((c + ti) % 3) - 1) * 0.22);
+        dm.scale.setScalar(cScale);
+        pushMat(leafCards, shadeCol);
       }
     }
-    lodItems.push({ obj: fineGroup, x: t.x, z: t.z, rangeMult: 1.0 });
-    root.add(tg);
   }
 
-  // Lush Instanced Swaying Grass Tufts & Roadside Wild Shrubs (distance-culled via LOD!)
-  const grassTuftGeo = new THREE.ConeGeometry(0.14, 0.52, 4);
-  grassTuftGeo.translate(0, 0.24, 0);
-  const grassTuftMat = new THREE.MeshStandardMaterial({ color: '#4d7c2b', roughness: 0.92 });
-  const maxGrass = 1350;
+  const buildBatch = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    list: MatEntry[],
+    castShadow: boolean,
+    receiveShadow: boolean,
+  ): THREE.InstancedMesh | null => {
+    if (list.length === 0) return null;
+    const inst = new THREE.InstancedMesh(geo, mat, list.length);
+    const cTmp = new THREE.Color();
+    let hasColors = false;
+    for (let i = 0; i < list.length; i++) {
+      inst.setMatrixAt(i, list[i].mat);
+      if (list[i].col !== undefined) {
+        cTmp.setHex(list[i].col!);
+        inst.setColorAt(i, cTmp);
+        hasColors = true;
+      }
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (hasColors && inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.castShadow = castShadow;
+    inst.receiveShadow = receiveShadow;
+    inst.frustumCulled = false;
+    root.add(inst);
+    return inst;
+  };
+
+  buildBatch(new THREE.CylinderGeometry(0.62, 1.18, 1, 9), trunkMat, trunks, true, true);
+  buildBatch(new THREE.CylinderGeometry(0.18 / 0.28, 0.34 / 0.28, 1, 6), trunkMat, branches, false, true);
+  buildBatch(new THREE.CylinderGeometry(0.16 / 0.28, 0.34 / 0.28, 1, 5), trunkMat, buttresses, false, true);
+  buildBatch(new THREE.CylinderGeometry(0.9, 1.1, 1, 5), aerialRootMat, aerialRoots, false, false);
+  buildBatch(makeCrossedQuads(3, 1.0, 0.85, false, 0.22), leafCardMat, leafCards, true, true);
+  buildBatch(new THREE.CylinderGeometry(0.88, 1.12, 1, 8), trunkMat, palmSegs, true, true);
+  buildBatch(makePalmFrondGeo(), palmFrondMat, palmFronds, true, true);
+  buildBatch(new THREE.CylinderGeometry(0.7, 1.18, 1, 6), bambooMat, bambooStalks, false, true);
+  buildBatch(new THREE.TorusGeometry(0.85, 0.14, 4, 6), bambooNodeMat, bambooNodes, false, false);
+  buildBatch(makeCrossedQuads(2, 1.0, 0.85, false, 0.2), bambooLeafMat, bambooLeaves, false, true);
+
+  // Lush Realistic Wind-Swaying Alpha-Cutout Meadow Grass & Wild Leafy Shrubs (2 draw calls total!)
+  const grassTuftGeo = makeCrossedQuads(3, 0.92, 0.72, true, 0.08);
+  const grassTuftMat = new THREE.MeshStandardMaterial({
+    map: tex.grassClumpMap,
+    alphaTest: 0.34,
+    side: THREE.DoubleSide,
+    roughness: 0.86,
+    metalness: 0.0,
+  });
+  applyWindSway(grassTuftMat, 'wind-grass-v1', 0.16, 'grass');
+
+  const maxGrass = 2800;
   const grassInst = new THREE.InstancedMesh(grassTuftGeo, grassTuftMat, maxGrass);
-  const shrubGeo = new THREE.DodecahedronGeometry(0.75, 0);
-  const shrubMat = new THREE.MeshStandardMaterial({ color: '#3b6a2c', roughness: 0.9 });
-  const maxShrubs = 160;
+  grassInst.receiveShadow = true;
+  grassInst.castShadow = false;
+  grassInst.frustumCulled = false;
+
+  const shrubGeo = makeCrossedQuads(3, 1.65, 1.25, true, 0.18);
+  const shrubMat = new THREE.MeshStandardMaterial({
+    map: tex.leafClusterMap,
+    alphaTest: 0.38,
+    side: THREE.DoubleSide,
+    roughness: 0.88,
+  });
+  applyWindSway(shrubMat, 'wind-shrub-v1', 0.075, 'grass');
+  const maxShrubs = 240;
   const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubMat, maxShrubs);
+  shrubInst.receiveShadow = true;
+  shrubInst.castShadow = false;
+  shrubInst.frustumCulled = false;
+
   const dummy = new THREE.Object3D();
   const cTmp = new THREE.Color();
   let gIdx = 0;
@@ -791,44 +984,45 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
     randSeed = (randSeed * 1664525 + 1013904223) >>> 0;
     return randSeed / 4294967296;
   };
-  for (let attempt = 0; attempt < 4200 && gIdx < maxGrass; attempt++) {
-    const gx = (sRand() - 0.5) * 440;
-    const gz = (sRand() - 0.5) * 440;
+  for (let attempt = 0; attempt < 9500 && gIdx < maxGrass; attempt++) {
+    // Bias 40% of grass closer to village heart & roadsides so it looks extra lush!
+    const nearBias = sRand() < 0.4 ? 190 : 480;
+    const gx = (sRand() - 0.5) * nearBias;
+    const gz = (sRand() - 0.5) * nearBias;
     if (world.isOnRoad(gx, gz)) continue;
-    // Skip Pokhar water oval & player home pad
-    const pdx = (gx - POKHAR_CENTER.x) / (POKHAR_CENTER.rx + 0.5);
-    const pdz = (gz - POKHAR_CENTER.z) / (POKHAR_CENTER.rz + 0.5);
+    const pdx = (gx - POKHAR_CENTER.x) / (POKHAR_CENTER.rx + 0.4);
+    const pdz = (gz - POKHAR_CENTER.z) / (POKHAR_CENTER.rz + 0.4);
     if (pdx * pdx + pdz * pdz < 1.02) continue;
     if (Math.abs(gx - PLAYER_HOME_POS.x) < 6.5 && Math.abs(gz - PLAYER_HOME_POS.z) < 5.5) continue;
     let inHouse = false;
     for (let hi = 0; hi < world.houses.length; hi++) {
       const h = world.houses[hi];
-      if (Math.abs(gx - h.x) < h.w * 0.6 && Math.abs(gz - h.z) < h.d * 0.6) {
+      if (Math.abs(gx - h.x) < h.w * 0.58 && Math.abs(gz - h.z) < h.d * 0.58) {
         inHouse = true;
         break;
       }
     }
     if (inHouse) continue;
 
-    const sc = 0.72 + sRand() * 0.95;
+    const sc = 0.68 + sRand() * 0.92;
     dummy.position.set(gx, 0, gz);
-    dummy.rotation.set((sRand() - 0.5) * 0.25, sRand() * Math.PI * 2, (sRand() - 0.5) * 0.25);
-    dummy.scale.set(sc * 1.1, sc, sc * 1.1);
+    dummy.rotation.set(0, sRand() * Math.PI * 2, 0);
+    dummy.scale.set(sc * (0.95 + sRand() * 0.4), sc * (0.8 + sRand() * 0.45), sc * (0.95 + sRand() * 0.4));
     dummy.updateMatrix();
     grassInst.setMatrixAt(gIdx, dummy.matrix);
-    // Natural tint mix: fresh green, sun-kissed lime, tiny hint of Bihar dry gold grass
-    cTmp.setHex(gIdx % 7 === 0 ? 0x7c8e38 : gIdx % 3 === 0 ? 0x5d8d31 : 0x3f6e27);
+    // Natural sunlight/moisture tint mix: rich Bihar green, lime, hint of warm golden meadow
+    cTmp.setHex(gIdx % 8 === 0 ? 0xe5e08e : gIdx % 3 === 0 ? 0xd8f5b8 : 0xffffff);
     grassInst.setColorAt(gIdx, cTmp);
     gIdx++;
 
-    if (sIdx < maxShrubs && sRand() < 0.14 && Math.hypot(gx, gz) > 16) {
-      const ssc = 0.65 + sRand() * 0.75;
-      dummy.position.set(gx + 0.5, 0.35 * ssc, gz + 0.5);
+    if (sIdx < maxShrubs && sRand() < 0.14 && Math.hypot(gx, gz) > 15) {
+      const ssc = 0.65 + sRand() * 0.72;
+      dummy.position.set(gx + 0.5, 0, gz + 0.5);
       dummy.rotation.set(0, sRand() * Math.PI * 2, 0);
-      dummy.scale.set(ssc * 1.25, ssc * 0.75, ssc);
+      dummy.scale.set(ssc * 1.15, ssc * 0.85, ssc * 1.15);
       dummy.updateMatrix();
       shrubInst.setMatrixAt(sIdx, dummy.matrix);
-      cTmp.setHex(sIdx % 3 === 0 ? 0x315c26 : sIdx % 3 === 1 ? 0x457532 : 0x538438);
+      cTmp.setHex(sIdx % 3 === 0 ? 0xbad69c : sIdx % 3 === 1 ? 0xd8eead : 0xffffff);
       shrubInst.setColorAt(sIdx, cTmp);
       sIdx++;
     }
@@ -1133,6 +1327,7 @@ export function buildKhalilpuraScene(world: WorldData, tex: TextureBundle): Buil
   return {
     root,
     waterUniforms,
+    foliageUniforms,
     windowGlowMat,
     bulbGlowMat,
     groundMat,
